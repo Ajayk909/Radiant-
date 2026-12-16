@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# Settings with passwords and API keys. Never commit these.
+*.env
+!*.env.example
+.env*
+*.log
+.playwright-mcp/
+.DS_Store

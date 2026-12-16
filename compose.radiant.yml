@@ -1,0 +1,10 @@
+# Add this service to the stack (D:\media-stack). The radiant folder sits next to it: D:\media-stack\radiant
+services:
+  radiant:
+    build: ./radiant
+    image: radiant:latest
+    container_name: radiant
+    env_file: ./radiant/radiant.env
+    ports:
+      - 3000:3000
+    restart: unless-stopped
