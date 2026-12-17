@@ -122,7 +122,15 @@ export default function picker({ call, qbit, ensureRoom, ensureTracked, notify, 
     const p = await find(id);
     if (!p.files?.length) {
       const files = await qbit(`/api/v2/torrents/files?hash=${p.hash}`).catch(() => []);
-      if (!files.length) return { id, state: 'listing', title: p.title, since: p.created };
+      if (!files.length) {
+        // A magnet nobody shares never sends its file list: stop waiting after 90 seconds
+        if (Date.now() - p.created > 90000) {
+          p.state = 'failed'; p.error = "Nobody is sharing this release right now, so its file list couldn't be read. Pick one with more seeders.";
+          await qbit('/api/v2/torrents/delete', { method: 'POST', form: { hashes: p.hash, deleteFiles: 'true' } }).catch(() => {});
+          p.parsed = []; await save(); return describe(p);
+        }
+        return { id, state: 'listing', title: p.title, since: p.created };
+      }
       p.files = files.map((f, i) => ({ index: f.index ?? i, name: f.name, size: f.size }));
       await zero(p.hash).catch(() => {}); await save();
     }
@@ -130,6 +138,12 @@ export default function picker({ call, qbit, ensureRoom, ensureTracked, notify, 
       let seriesId = null;
       if (p.tmdbId) { const all = await S('/series').catch(() => []); seriesId = all.find((s) => s.tmdbId === p.tmdbId)?.id || null; }
       const vids = p.files.filter((f) => VIDEO.test(f.name));
+      if (!vids.length) {
+        // Nothing to pick: say why instead of an empty list, and drop the paused torrent
+        p.state = 'failed'; p.error = 'This release has no video files (it looks like books, music or a game). Pick another release.';
+        await qbit('/api/v2/torrents/delete', { method: 'POST', form: { hashes: p.hash, deleteFiles: 'true' } }).catch(() => {});
+        p.parsed = []; await save(); return describe(p);
+      }
       const out = [];
       for (let k = 0; k < vids.length; k += 6) out.push(...await Promise.all(vids.slice(k, k + 6).map(async (f) => ({ index: f.index, name: f.name, size: f.size, ...(await parseOne(f.name, seriesId)) }))));
       seriesId ||= out.find((x) => x.seriesId)?.seriesId || null;
@@ -264,7 +278,15 @@ export default function picker({ call, qbit, ensureRoom, ensureTracked, notify, 
 
 // A release is worth picking from when it's a batch or a season pack
 export const isPack = (title) => {
-  const t = String(title || '').replace(/[._]/g, ' ');
+  const raw = String(title || '');
+  // One file ("... - 01 (1080p) [ABCD1234].mkv") is never a pack
+  if (/\.(mkv|mp4|avi|m4v|ts|webm)\s*$/i.test(raw)) return false;
+  const t = raw.replace(/[._]/g, ' ');
   if (/\bS\d{1,2}\s?E\d{1,4}\b(?!\s?-\s?E?\d)/i.test(t) && !/\bE\d{1,4}\s?-\s?E?\d{1,4}\b/i.test(t)) return false;
+  // SubsPlease style "Show S2 - 01": one episode, unless a range follows
+  if (/\bS\d{1,2}\s-\s\d{1,4}(v\d)?\b(?!\s?[-~]\s?\d)/i.test(t)) return false;
   return /\b(batch|complete|season\s?\d+|S\d{1,2}(?!\s?E\d)|S\d{1,2}\s?-\s?S?\d{1,2}|\d{1,4}\s?[-~]\s?\d{1,4}(?!p)|vol(ume)?s?\s?\d|BD\s?box|\d{1,3}\s?eps?)\b/i.test(t);
 };
+
+// Books, comics and light novels show up in anime and TV searches; they have no episodes
+export const isBook = (title) => /巻|\b(epub|pdf|cbz|cbr|azw3|mobi|manga|light\s?novels?|artbook|scans?)\b/i.test(String(title || ''));

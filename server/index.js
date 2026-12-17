@@ -17,7 +17,7 @@ import * as notes from './notify.js';
 import authKit, { guestMay, FOLDERS, LIBRARIES } from './auth.js';
 import shareKit from './share.js';
 import jellyfinKit from './jellyfin.js';
-import pickerKit, { isPack } from './picker.js';
+import pickerKit, { isPack, isBook } from './picker.js';
 import stackKit from './stack.js';
 import setupKit from './setup.js';
 
@@ -296,7 +296,7 @@ app.get('/api/releases', wrap(async (req) => {
     seeders: r.seeders ?? null, leechers: r.leechers ?? null, age: r.age, protocol: r.protocol,
     downloadUrl: r.downloadUrl ? withoutKey(r.downloadUrl) : null, magnetUrl: r.magnetUrl?.startsWith('magnet:') ? r.magnetUrl : r.magnetUrl ? withoutKey(r.magnetUrl) : null,
   })).filter((r) => r.protocol === 'torrent');
-  if (stream === 'anime' || stream === 'tv') out = out.map((r) => ({ ...r, pack: isPack(r.title) }));
+  if (stream === 'anime' || stream === 'tv') out = out.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
   if (stream === 'games') out = out.map((r) => ({ ...r, ...trust(r) })).sort((a, b) => (a.trust === 'low') - (b.trust === 'low') || (b.trust === 'known') - (a.trust === 'known') || (b.seeders || 0) - (a.seeders || 0));
   else out.sort((a, b) => (b.seeders || 0) - (a.seeders || 0));
   return out.slice(0, 60);
