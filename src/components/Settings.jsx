@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowsClockwise, ArrowSquareOut, Check, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, MoonStars, Palette, Play, PlayCircle, Question, SignOut, SpeakerHigh, SunHorizon, Trash, UserCircle } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowSquareOut, Bell, Binoculars, Check, Copy, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, MoonStars, Palette, Play, PlayCircle, Question, ShareNetwork, SignOut, Sparkle, SpeakerHigh, SunHorizon, Trash, UserCircle, UsersThree } from '@phosphor-icons/react';
 import { api, fmtBytes, tmdb } from '../api.js';
 import { put, useData } from '../lib/data.js';
 import { setPref, usePrefs } from '../lib/prefs.js';
@@ -16,7 +16,7 @@ const Switch = ({ on, set, label, hint, disabled }) => (
 const Line = ({ label, hint, children }) => <div className="set-line"><span><b>{label}</b>{hint && <small>{hint}</small>}</span>{children}</div>;
 const Seg = ({ label, v, set, opts }) => <div className="seg" role="group" aria-label={label}>{opts.map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} aria-pressed={v === k} onClick={() => set(k)}>{l}</button>)}</div>;
 const Pick = ({ label, v, set, opts, disabled }) => <label className="pick"><select aria-label={label} value={v} disabled={disabled} onChange={(e) => set(Number(e.target.value))}>{opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>;
-const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440) === 1 ? '1 day' : `${Math.round(m / 1440)} days`} ago`; };
 
 function Look() {
   const p = usePrefs();
@@ -67,11 +67,12 @@ function Playback() {
 const MB = 1048576, SPEED = [[0, 'No limit'], [MB / 2, '0.5 MB/s'], [MB, '1 MB/s'], [2 * MB, '2 MB/s'], [5 * MB, '5 MB/s'], [10 * MB, '10 MB/s'], [25 * MB, '25 MB/s'], [50 * MB, '50 MB/s']];
 const fit = (opts, v) => (opts.some(([k]) => k === v) ? opts : [...opts, [v, `${fmtBytes(v)}/s`]].sort((a, b) => a[0] - b[0]));
 function Down() {
-  const { say } = useApp(), { data: l, error } = useData('/limits'), { data: r, error: rErr } = useData('/remux'), [busy, setBusy] = useState(false);
+  const { say } = useApp(), { data: ix } = useData('/indexers', { maxAge: 60000 }), { data: l, error } = useData('/limits'), { data: r, error: rErr } = useData('/remux'), [busy, setBusy] = useState(false);
   const set = async (path, body) => { setBusy(true); try { put(path, await api(path, { method: 'POST', body })); } catch (e) { say('err', e.message); } setBusy(false); };
   return (
     <>
       <h2>Downloads</h2>
+      <Line label="Indexers" hint={ix ? `${ix.active.filter((x) => x.enabled).length} sites searched for Movies, Music, Anime and Games. Let Radiant find the best ones.` : 'The sites Radiant searches.'}><a className="btn tile small" href="#/indexers"><Binoculars size={16} />Manage</a></Line>
       {error && !l ? <div className="note">{error}</div> : !l ? <p className="soft">Asking qBittorrent</p> : (
         <>
           <Line label="Download speed" hint="Leave room for other things on your connection."><Pick label="Download speed" v={l.down} opts={fit(SPEED, l.down)} disabled={busy} set={(down) => set('/limits', { down })} /></Line>
@@ -137,6 +138,42 @@ function Updates() {
 }
 const KEYS = [['Search anything', 'Ctrl K'], ['Search, when you’re not typing', '/'], ['Play or pause audio', 'Space'], ['Jump 10 seconds in the audio player', '← →'], ['Close what’s open', 'Esc']];
 const Keys = () => <><h2>Shortcuts</h2><dl className="keys">{KEYS.map(([l, k]) => <div key={l}><dt>{l}</dt><dd>{k.split(' ').map((x) => <kbd key={x}>{x}</kbd>)}</dd></div>)}</dl></>;
+const KIND = { download: 'Download', request: 'Request', indexers: 'Indexers', disk: 'Disk space', scan: 'Virus scan', safety: 'Safety' };
+function Alerts() {
+  const { say } = useApp(), { data, error } = useData('/notifications', { maxAge: 10000, every: 30000 }), [busy, setBusy] = useState(false);
+  const test = async () => { setBusy(true); try { await api('/notifications/test', { method: 'POST' }); say('ok', 'Sent. It should reach your phone in a second or two.'); } catch (e) { say('err', e.message); } setBusy(false); };
+  const copy = async () => { try { await navigator.clipboard.writeText(data.topic); say('ok', 'Copied.'); } catch { say('err', 'Copying is blocked here. Select the address and copy it by hand.'); } };
+  return (
+    <>
+      <h2>Phone notifications</h2>
+      <p className="soft lede">Radiant, Radarr, Sonarr, Lidarr and Seerr send alerts through ntfy, which runs on this PC: downloads that finish, requests, indexers that stop working, low disk space and game scan results.</p>
+      {error && !data ? <div className="note">{error}</div> : !data ? <p className="soft">Checking ntfy</p> : !data.topic ? <div className="note">ntfy isn&rsquo;t set up yet.</div> : (
+        <>
+          <ol className="steps">
+            <li>Install the <b>ntfy</b> app on your phone (Android or iPhone).</li>
+            <li>Tap <b>+</b>, turn on <b>Use another server</b>, and paste this address:<span className="topic"><code>{data.topic}</code><button className="btn tile small" onClick={copy}><Copy size={15} />Copy</button></span></li>
+            <li>{data.away ? <>Away from home, add a second subscription with this address while Tailscale is on:<span className="topic"><code>{data.away}</code><button className="btn tile small" onClick={async () => { try { await navigator.clipboard.writeText(data.away); say('ok', 'Copied.'); } catch { say('err', 'Copying is blocked here.'); } }}><Copy size={15} />Copy</button></span></> : <>Your phone must be on the same Wi-Fi as this PC. Away from home, use Tailscale and swap the IP for this PC&rsquo;s Tailscale address.</>}</li>
+          </ol>
+          <Line label="Send a test" hint="Check that your phone gets it."><button className="btn tile small" disabled={busy} onClick={test}><Bell size={16} />Send test</button></Line>
+          <h3 className="sub">Recent</h3>
+          {data.items.length ? <ul className="events">{data.items.slice(0, 12).map((n) => <li key={n.id}><small>{KIND[n.kind] || 'Note'}, {ago(n.at)}</small><b>{n.title}</b><span className="soft">{n.message}</span></li>)}</ul> : <p className="soft">Nothing sent yet.</p>}
+        </>
+      )}
+    </>
+  );
+}
+function Sharing() {
+  const { data } = useData('/shares', { maxAge: 10000 });
+  const live = (data || []).filter((x) => !x.expired);
+  return (
+    <>
+      <h2>Sharing</h2>
+      <p className="soft lede">Let friends or family watch what you choose, through Plex, Jellyfin or a guest view of Radiant. Guests can&rsquo;t download, request, or see anything else here.</p>
+      <Line label="Share library" hint="Make an invite with the libraries and the end date you pick."><a className="btn lit small" href="#/shared"><ShareNetwork size={16} />Share</a></Line>
+      <Line label="Shared with" hint={!data ? 'Checking' : live.length ? `${live.length} ${live.length === 1 ? 'person' : 'people'}: ${live.map((x) => x.name).join(', ')}` : 'Nobody right now'}><a className="btn tile small" href="#/shared"><UsersThree size={16} />See all</a></Line>
+    </>
+  );
+}
 function Account() {
   const { signOut } = useApp();
   return (
@@ -144,11 +181,12 @@ function Account() {
       <h2>Account and apps</h2>
       <div className="me"><img src="/icon.gif" alt="" width="72" height="72" onError={(e) => { e.currentTarget.src = '/logo.webp'; }} /><div><h3>Signed in</h3><p className="soft">Your choices on these pages are kept in this browser.</p></div></div>
       <Line label="The apps behind Radiant" hint="See what's running, or open Radarr, Sonarr and the rest."><a className="btn tile small" href="#/services"><ArrowSquareOut size={16} />Open</a></Line>
+      <Line label="Run setup again" hint="Walk through network, storage, VPN, sign-ins and wiring again. Nothing is reset until you change it."><a className="btn tile small" href="#/setup"><Sparkle size={16} />Run setup</a></Line>
       <Line label="Sign out" hint="You'll need your password to come back."><button className="btn tile small" onClick={signOut}><SignOut size={16} />Sign out</button></Line>
     </>
   );
 }
-const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
+const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['alerts', 'Notifications', Bell, Alerts], ['share', 'Sharing', ShareNetwork, Sharing], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
 export default function Settings({ tab }) {
   const { update } = useApp(), [id, , , Part] = PARTS.find(([k]) => k === tab) || PARTS[0];
   return (

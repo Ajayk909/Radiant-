@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { CaretDown, Check, FilmReel, ListMagnifyingGlass, Play, Sparkle, Star, Trash, X } from '@phosphor-icons/react';
+import { CaretDown, Check, ClosedCaptioning, FilmReel, ListMagnifyingGlass, Play, Sparkle, Star, Trash, X } from '@phosphor-icons/react';
 import { api, fmtBytes, tmdb } from '../api.js';
 import { useApp } from '../App.jsx';
 import { stale, useData } from '../lib/data.js';
 import { useDialog } from './Sheet.jsx';
 import Releases from './Releases.jsx';
 import Card from './Card.jsx';
+
+// What Bazarr has found. Only shown for titles on this PC.
+function Subs({ type, id }) {
+  const { data } = useData(`/subtitles/${type}/${id}`, { maxAge: 5 * 60 * 1000 });
+  if (!data) return null;
+  const text = data.kind === 'tv'
+    ? (data.missing ? `${data.missing} of ${data.episodes} episodes still need ${data.profile || 'English'} subtitles. Bazarr keeps looking.` : `Subtitles for all ${data.episodes} episodes.`)
+    : data.missing?.length && data.embedded && data.missing.every((l) => data.have?.includes(l)) ? `${data.missing.join(', ')} subtitles are inside the file. Bazarr is also looking for a separate copy.`
+    : data.missing?.length ? `Bazarr is still looking for ${data.missing.join(', ')} subtitles.${data.have?.length ? ` Has ${data.have.join(', ')}${data.embedded ? ' (inside the file)' : ''}.` : ''}`
+    : data.have?.length ? `${data.have.join(', ')} subtitles${data.embedded ? ', inside the file' : ''}.` : 'No subtitles yet.';
+  const ok = data.kind === 'tv' ? !data.missing : !data.missing?.length || (data.embedded && data.missing.every((l) => data.have?.includes(l)));
+  return <p className={`subs ${ok ? 'ok' : ''}`}><ClosedCaptioning size={18} weight={ok ? 'fill' : 'duotone'} />{text}</p>;
+}
 
 function Episodes({ item, files }) {
   const { play } = useApp(), seasons = [...new Set(files.map((f) => f.season))], [s, setS] = useState(seasons[0]);
@@ -59,12 +72,13 @@ export default function Detail({ item }) {
             <div>
               <p className="facts">{d.rating ? <span className="star"><Star size={15} weight="fill" />{d.rating.toFixed(1)}</span> : null}{facts.map((f) => <span key={f}>{f}</span>)}</p>
               <p className="overview">{d.overview}</p>
+              {owned && <Subs type={item.type} id={item.id} />}
               {one && <p className="soft">On this PC: {[one.quality, one.codec, one.audio, fmtBytes(one.size)].filter(Boolean).join(', ')}</p>}
             </div>
             {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
           </div>
           {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
-          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.type === 'tv' ? 'tv' : 'movies'} tmdbId={item.id} /></section>}
+          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} /></section>}
           {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>

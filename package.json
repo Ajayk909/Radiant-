@@ -1,13 +1,14 @@
 {
   "name": "radiant",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "icons": "node scripts/make-icons.js"
+    "icons": "node scripts/make-icons.js",
+    "test": "node --test test/"
   },
   "dependencies": {
     "compression": "^1.8.2",

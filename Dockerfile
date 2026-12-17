@@ -9,7 +9,8 @@ RUN node scripts/make-icons.js && node scripts/make-lottie.js && npx vite build
 # ---- run ----
 FROM node:22-alpine
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
+# More lookup threads: apps that are switched off take seconds to fail DNS, and must not hold up the health checks of the rest
+ENV NODE_ENV=production PORT=3000 DATA_DIR=/data UV_THREADPOOL_SIZE=32
 COPY package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY server ./server

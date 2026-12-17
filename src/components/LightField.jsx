@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { isStill } from '../lib/prefs.js';
-// Streams without artwork are drawn in light: strings for music, sound waves for audiobooks, pages for books.
+// Streams without artwork are drawn in light: strings for music, sound waves for audiobooks, pages for books, an arcade grid for games.
 const C = ['255,96,150', '255,138,118', '196,120,240', '110,176,250'];
 const draw = {
   music(g, w, h, t, e) {
@@ -28,6 +28,19 @@ const draw = {
       g.strokeStyle = `rgba(${C[Math.min(3, Math.floor(Math.abs(u) * 7.9))]},${0.75 - Math.abs(u)})`; g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + Math.sin(a) * L * 0.2, y0 - L * 0.55, x0 + Math.sin(a * 1.25) * L, y0 - Math.cos(a) * L); g.stroke();
     }
+  },  // Games: a perspective grid running toward the horizon, like an old arcade
+  games(g, w, h, t, e) {
+    const hz = h * 0.34, cx = w * 0.62, sp = 0.35 + 0.6 * e;
+    for (let i = -14; i <= 14; i++) {
+      const u = Math.abs(i) / 14;
+      g.strokeStyle = `rgba(${C[Math.min(3, Math.floor(u * 3.99))]},${0.5 - u * 0.35})`; g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(cx + i * 6, hz); g.lineTo(cx + i * w * 0.16, h); g.stroke();
+    }
+    for (let k = 0; k < 14; k++) {
+      const p = ((k + t * sp) % 14) / 14, y = hz + (h - hz) * p * p;
+      g.strokeStyle = `rgba(${C[Math.min(3, Math.floor(p * 4))]},${0.15 + p * 0.55})`; g.lineWidth = 1 + p * 2;
+      g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+    }
   },
 };
 export default function LightField({ kind, active = true }) {
@@ -37,7 +50,7 @@ export default function LightField({ kind, active = true }) {
     const paint = () => {
       const r = c.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight, d = Math.min(devicePixelRatio || 1, 1.5); if (!r.width) return;
       if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
-      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); draw[kind](g, w, h, t, e);
+      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); (draw[kind] || draw.music)(g, w, h, t, e);
     };
     const loop = (now) => {
       raf = requestAnimationFrame(loop);

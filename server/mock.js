@@ -83,3 +83,120 @@ export const services = (list) => list.map((s, i) => ({ id: s.id, name: s.name, 
 
 export const disk = () => ({ free: 26.4e9, pending: 31.5e9 });
 export const update = () => ({ version: '2.0.0', repo: 'demo/radiant', auto: false, phase: 'idle', error: null, checkedAt: Date.now(), latest: '2.0.1', notes: ['New reading mode', 'Faster posters'], available: true });
+
+// ---- Indexers (a pretend finder run, so the page can be seen moving) ----
+const IXS = [
+  ['Nyaa.si', ['anime', 'music'], 91, 620, true], ['YTS', ['movies'], 88, 410, true], ['The Pirate Bay', ['movies', 'music', 'games'], 74, 1310, false],
+  ['1337x', ['movies', 'music', 'anime', 'games'], 82, 2240, false], ['LimeTorrents', ['movies', 'music', 'games'], 63, 1890, true], ['Knaben', ['movies', 'music', 'anime', 'games'], 79, 980, true],
+  ['SubsPlease', ['anime'], 86, 540, true], ['TorrentDownloads', ['movies', 'games'], 58, 2870, true], ['Anime Tosho', ['anime'], 84, 700, false],
+];
+const scoresOf = (cats, top) => Object.fromEntries(cats.map((c, i) => [c, Math.max(30, top - i * 7)]));
+export const indexers = () => ({
+  active: IXS.map(([name, cats, top, ms, auto], i) => ({ id: i + 1, name, definition: name.toLowerCase(), auto, enabled: i !== 7, cats, scores: scoresOf(cats, top), score: top, ms, lastChecked: Date.now() - (i + 1) * 3.6e6, flare: i % 3 === 0, status: i === 7 ? 'off' : i === 4 ? 'failing' : 'ok', lastError: i === 4 ? 'Timed out after 25 seconds' : null, fails: i === 4 ? 1 : 0 })),
+  needsAccount: [
+    { name: 'Orpheus', privacy: 'private', cats: ['music'], url: 'https://orpheus.network/', about: 'A private music tracker. Invite only, or through its interview.' },
+    { name: 'AnimeBytes', privacy: 'private', cats: ['anime', 'music'], url: 'https://animebytes.tv/', about: 'The largest private anime tracker. Opens sign-ups now and then.' },
+    { name: 'MetalTracker', privacy: 'semiPrivate', cats: ['music'], url: 'https://en.metal-tracker.com/', about: 'Free account. Metal and rock.' },
+    { name: 'TorrentLeech', privacy: 'private', cats: ['movies', 'games', 'music'], url: 'https://www.torrentleech.org/', about: 'General private tracker.' },
+  ],
+  lastRun: { at: Date.now() - 864e5, seconds: 742, tried: 36, picked: IXS.filter((x) => x[4]).map(([name]) => ({ name })), removed: ['MagnetCat', 'BTETree', 'Postman'], failed: [{ name: 'ExtraTorrent', why: 'Site did not answer' }] },
+  nightly: { at: Date.now() - 6 * 3.6e6, report: [] }, running: mockRun.running, ranking: {},
+});
+const mockRun = { running: false, feed: [], subs: new Set() };
+const emitMock = (ev) => { ev = { at: Date.now(), ...ev }; mockRun.feed.push(ev); for (const f of mockRun.subs) f(ev); };
+export const feed = () => mockRun.feed;
+export const running = () => mockRun.running;
+export const subscribe = (f) => { mockRun.subs.add(f); return () => mockRun.subs.delete(f); };
+export function findIndexers() {
+  if (mockRun.running) return { started: true };
+  mockRun.running = true; mockRun.feed = [];
+  const names = ['Nyaa.si', 'YTS', 'LimeTorrents', 'Knaben', 'SubsPlease', 'TorrentDownloads', 'MagnetCat', 'BTETree', 'Postman', 'ExtraTorrent', 'AniDex', 'TokyoTosho', 'SkidrowRepack', 'Uindex'];
+  const cats = (i) => [['anime', 'music'], ['movies'], ['movies', 'music', 'games'], ['movies', 'music', 'anime', 'games'], ['anime'], ['movies', 'games'], ['movies', 'music'], ['music'], ['movies', 'music', 'anime', 'games'], ['movies', 'games'], ['anime', 'music', 'games'], ['anime', 'music'], ['games'], ['movies', 'music', 'anime', 'games']][i];
+  const steps = []; let t = 0; const at = (ms, ev) => steps.push([(t += ms), ev]);
+  at(300, { type: 'stage', stage: 'finding', note: "Reading Prowlarr's catalog" });
+  at(500, { type: 'stage', stage: 'finding', note: `${names.length} public sites cover your categories`, count: names.length });
+  names.forEach((n, i) => at(70, { type: 'item', stage: 'finding', name: n, cats: cats(i), status: 'found' }));
+  at(400, { type: 'stage', stage: 'adding', note: 'Adding them to Prowlarr. App sync is paused while they are tried.' });
+  names.forEach((n, i) => at(260, i === 9 ? { type: 'item', stage: 'adding', name: n, status: 'fail', note: 'Site did not answer' } : i === 3 ? { type: 'item', stage: 'adding', name: n, status: 'ok', flare: true } : { type: 'item', stage: 'adding', name: n, status: 'ok' }));
+  at(400, { type: 'stage', stage: 'testing', note: 'Testing 13 that were accepted' });
+  names.forEach((n, i) => i !== 9 && at(180, { type: 'item', stage: 'testing', name: n, status: 'ok' }));
+  at(400, { type: 'stage', stage: 'benchmarking', note: 'Searching 18 indexers for well-known titles, 2 times each' });
+  names.forEach((n, i) => { if (i === 9) return; at(220, { type: 'item', stage: 'benchmarking', name: n, status: 'running', cats: cats(i) }); });
+  names.forEach((n, i) => { if (i === 9) return; const top = [91, 88, 63, 79, 86, 58, 31, 22, 27, 0, 52, 61, 44, 70][i]; at(420, { type: 'item', stage: 'benchmarking', name: n, status: top >= 35 ? 'ok' : 'weak', scores: Object.fromEntries(cats(i).map((c, k) => [c, { score: Math.max(0, top - k * 6), ms: 400 + i * 140 }])), auto: true }); });
+  at(500, { type: 'stage', stage: 'choosing', note: 'Keeping the best few per category' });
+  ['MagnetCat', 'BTETree', 'Postman', 'SkidrowRepack'].forEach((n) => at(200, { type: 'item', stage: 'choosing', name: n, status: 'removed' }));
+  ['Nyaa.si', 'YTS', 'LimeTorrents', 'Knaben', 'SubsPlease', 'TorrentDownloads', 'AniDex', 'TokyoTosho', 'Uindex'].forEach((n) => at(200, { type: 'item', stage: 'choosing', name: n, status: 'picked' }));
+  at(500, { type: 'done', note: 'Kept 9, removed 4', result: { picked: [], removed: [] } });
+  for (const [ms, ev] of steps) setTimeout(() => { emitMock(ev); if (ev.type === 'done') mockRun.running = false; }, ms);
+  return { started: true };
+}
+
+// ---- Music library (Lidarr) ----
+const ARTISTS = ['Coastal Lines', 'Ada Verne', 'The Harbour Trio', 'Mira Sol', 'Northern Arcade', 'Velvet Static'];
+export const musicLibrary = () => ({
+  artists: ARTISTS.map((name, i) => ({ id: i + 1, foreignId: 'a' + i, name, overview: 'Placeholder biography for the preview build.', image: art(name, i + 3, 500, 500), albums: 1 + (i % 3), tracks: 8 + i * 3, size: (0.3 + i * 0.4) * 1e9, monitored: true })),
+  albums: ['Night Drive', 'Paper Moons', 'Slow Weather', 'Sunline', 'Arcade Hearts', 'Static Bloom', 'Low Light', 'Harbour Songs'].map((title, i) => ({ id: i + 1, foreignId: 'b' + i, title, artist: ARTISTS[i % ARTISTS.length], year: String(2016 + i), cover: art(title, i * 2 + 6, 500, 500), have: i === 5 ? 0 : 10, total: 10, size: i === 5 ? 0 : 3e8, monitored: true })),
+});
+export const musicLookup = (q) => ({
+  artists: ARTISTS.filter((a) => !q || a.toLowerCase().includes(String(q).toLowerCase().slice(0, 3))).slice(0, 4).map((name, i) => ({ foreignId: 'x' + i, name, image: art(name, i + 3, 500, 500), kind: 'Group', inLibrary: i === 0 })),
+  albums: ['Sunline', 'Static Bloom', 'Harbour Songs'].map((title, i) => ({ foreignId: 'y' + i, title, artist: ARTISTS[i], year: String(2018 + i), cover: art(title, i * 2 + 7, 500, 500), type: 'Album' })),
+});
+export const subtitles = (type) => (type === 'tv' ? { kind: 'tv', episodes: 10, missing: 2, profile: 'English' } : { kind: 'movie', have: ['English'], embedded: true, missing: [] });
+export const watched = () => ({
+  recent: MOVIES.slice(2, 8).map((t, i) => ({ key: String(i), id: 1000 + MOVIES.indexOf(t), type: 'movie', title: t, sub: `${2016 + i}`, when: Date.now() - i * 864e5 / 2, user: 'You', percent: [100, 64, 100, 22, 100, 90][i], art: art(t, MOVIES.indexOf(t)) })),
+  top: SHOWS.slice(0, 6).map((t, i) => ({ key: 's' + i, id: 1000 + i, type: 'tv', title: t, plays: 24 - i * 3, sub: `${24 - i * 3} plays`, art: art(t, i) })),
+});
+export const cleanups = () => [
+  { at: Date.now() - 2 * 3.6e6, type: 'QueueItemDeleted', removed: true, name: 'Atlas.Falling.2022.1080p.WEB-DL', reason: 'Stalled for 30 minutes with no progress' },
+  { at: Date.now() - 26 * 3.6e6, type: 'DownloadCleaned', removed: true, name: 'Echo.Valley.2019.720p.HDTV', reason: 'Contained only blocked files (.exe)' },
+];
+export const games = () => [
+  { name: 'Skyward Drift (2024) [FitGirl Repack]', size: 21.4e9, added: Date.now() - 864e5, archives: 0, setup: true, programs: 1, scan: { status: 'clean', at: Date.now() - 8e7 } },
+  { name: 'Lantern Keep v1.3', size: 3.1e9, added: Date.now() - 3 * 864e5, archives: 4, setup: false, programs: 0, scan: { status: 'queued' } },
+];
+export const notifications = () => [
+  { id: 'n1', at: Date.now() - 1.2e6, kind: 'download', title: 'Game downloaded', message: 'Skyward Drift is done. Microsoft Defender is checking it now.' },
+  { id: 'n2', at: Date.now() - 1e6, kind: 'scan', title: 'Game is clean', message: 'Microsoft Defender found nothing in Skyward Drift.' },
+  { id: 'n3', at: Date.now() - 8.64e7, kind: 'indexers', title: 'Indexers chosen', message: 'Radiant kept 9 indexers: Nyaa.si, YTS, Knaben and 6 more.' },
+  { id: 'n4', at: Date.now() - 2.6e8, kind: 'disk', title: 'Disk nearly full', message: 'Only 14.2 GB left on D:.' },
+];
+
+// ---- 2.3: sharing, the episode picker, the game library, disks and music filing ----
+const day = 864e5;
+export const shareOptions = () => ({ libraries: ['movies', 'tv', 'anime', 'music'], servers: ['plex', 'jellyfin', 'radiant'] });
+export const shareMade = (b = {}) => ({
+  id: 'demo', name: String(b.name || 'Priya').slice(0, 40), libraries: b.libraries || ['movies', 'tv'], expires: b.days ? Date.now() + b.days * day : null,
+  wizarr: (b.servers || []).some((s) => s !== 'radiant') ? { url: 'http://192.168.1.20:5690/j/K7QX2M' } : null,
+  radiant: (b.servers || []).includes('radiant') ? { url: 'http://192.168.1.20:3001/#/join/r9f2c7d1a8' } : null,
+});
+export const shares = () => [
+  { id: 's1', name: 'Priya', libraries: ['movies', 'tv'], expires: Date.now() + 23 * day, expired: false, accounts: [{ name: 'priya.k', server: 'plex' }], radiant: { joined: ['Priya'] }, invite: { status: 'used' } },
+  { id: 's2', name: 'Tomás', libraries: ['movies', 'anime'], expires: Date.now() + 6 * day, expired: false, accounts: [], radiant: { joined: [], url: 'http://192.168.1.20:3001/#/join/q4w8e2r6t0' }, invite: { status: 'open', url: 'http://192.168.1.20:5690/j/PL3N7A' } },
+  { id: 's3', name: 'Mum and Dad', libraries: ['movies', 'tv', 'music'], expires: null, expired: false, accounts: [{ name: 'Linda', server: 'jellyfin' }, { name: 'Linda', server: 'radiant' }], radiant: { joined: [] }, invite: { status: 'used' } },
+];
+const EPS = ['The Signal', 'Ashfall', 'A Quiet Engine', 'Glass Harbour', 'Lanterns', 'The Long Road North', 'Undertow', 'Second Light', 'Paper Wings', 'Static', 'The Archive', 'Homecoming'];
+export const picks = () => [];
+export const pick = () => {
+  const ep = (s, n, i, have) => ({ index: i, file: `[Demo] Satellite - ${String((s - 1) * 12 + n).padStart(2, '0')} [1080p].mkv`, size: (1.21 + ((i * 37) % 9) / 20) * 1e9, season: s, episodes: [n], absolute: (s - 1) * 12 + n,
+    title: EPS[(n - 1) % EPS.length], image: art(EPS[(n - 1) % EPS.length], i, 400, 225), matched: true, have, extra: false });
+  const s1 = Array.from({ length: 12 }, (_, i) => ep(1, i + 1, i, i < 7)), s2 = Array.from({ length: 12 }, (_, i) => ep(2, i + 1, 12 + i, false));
+  const extras = ['NCOP1', 'NCED1', 'NCOP2'].map((x, i) => ({ index: 24 + i, file: `[Demo] Satellite - ${x} [1080p].mkv`, size: 9e7, season: null, episodes: [], extra: true, matched: false, have: false }));
+  return { id: 'demo', state: 'ready', title: '[Demo] Satellite (Season 1-2) [1080p] [Batch]', series: { title: 'Satellite', id: 7 },
+    seasons: [{ key: 's1', label: 'Season 1', files: s1 }, { key: 's2', label: 'Season 2', files: s2 }, { key: 'extras', label: 'Openings, endings and extras', files: extras }] };
+};
+const ROMS = [['Starfall Racer', 'snes', 'Super Nintendo', 1994], ['Moonlit Kingdom', 'gba', 'Game Boy Advance', 2003], ['Harbor Knights', 'genesis', 'Sega Genesis', 1992], ['Pixel Garden', 'gb', 'Game Boy', 1990],
+  ['Comet Chasers', 'n64', 'Nintendo 64', 1998], ['Crystal Depths', 'psx', 'PlayStation', 1999], ['Lantern Run', 'nes', 'NES', 1988], ['Sky Ferry', 'gba', 'Game Boy Advance', 2005], ['Iron Orchard', 'snes', 'Super Nintendo', 1995], ['Tidal Arcade', 'arcade', 'Arcade', 1991]];
+export const gameLibrary = () => {
+  const games = ROMS.map(([name, slug, platform, year], i) => ({ id: i + 1, name, slug, platform, platformId: slug, year, size: (0.5 + i * 3.1) * 2 ** 20, cover: art(name, i + 3, 264, 352), playable: true, matched: true }));
+  const counts = {};
+  for (const g of games) counts[g.slug] = counts[g.slug] || { id: g.slug, slug: g.slug, name: g.platform, count: 0 }, counts[g.slug].count++;
+  return { platforms: Object.values(counts).sort((a, b) => b.count - a.count), games, empty: false };
+};
+export const disks = () => ({
+  ok: true, free: 412.6e9, collector: new Date(Date.now() - 7 * 60e3).toISOString(),
+  disks: [
+    { id: 'd1', name: 'Samsung SSD 990 PRO 2TB', device: 'nvme0', protocol: 'NVMe', health: 'good', reason: null, temp: 41, hours: 6120, capacity: 2e12 },
+    { id: 'd2', name: 'WDC WD80EFZZ', device: 'sda', protocol: 'ATA', health: 'good', reason: null, temp: 36, hours: 21980, capacity: 8e12 },
+  ],
+});
+export const filed = () => ({ ['d'.repeat(40)]: { state: 'filed', album: 'Ada Verne – Golden Hour (Original Soundtrack)', reason: null } });

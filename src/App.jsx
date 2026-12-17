@@ -9,7 +9,7 @@ import { playFiles, toggle, useAudio } from './lib/audio.js';
 import Ident, { openingMode } from './components/Ident.jsx';
 import Nav from './components/Nav.jsx';
 import Home from './components/Home.jsx';
-import Login from './components/Login.jsx';
+import Login, { Join } from './components/Login.jsx';
 import Toast from './components/Toast.jsx';
 import MiniPlayer from './components/MiniPlayer.jsx';
 import { UpdateNotice, Updating } from './components/Update.jsx';
@@ -19,9 +19,10 @@ const pages = {
   Stream: () => import('./components/Stream.jsx'), Downloads: () => import('./components/Downloads.jsx'), Library: () => import('./components/Library.jsx'),
   Services: () => import('./components/Services.jsx'), Settings: () => import('./components/Settings.jsx'), Detail: () => import('./components/Detail.jsx'),
   Finder: () => import('./components/Finder.jsx'), NowPlaying: () => import('./components/NowPlaying.jsx'), PlaySheet: () => import('./components/PlaySheet.jsx'),
-  DeleteSheet: () => import('./components/DeleteSheet.jsx'), Cinema: () => import('./components/Cinema.jsx'),
+  DeleteSheet: () => import('./components/DeleteSheet.jsx'), Cinema: () => import('./components/Cinema.jsx'), Indexers: () => import('./components/Indexers.jsx'),
+  Shared: () => import('./components/Shared.jsx'), Setup: () => import('./components/Setup.jsx'), Picker: () => import('./components/Picker.jsx'),
 };
-const { Stream, Downloads, Library, Services, Settings, Detail, Finder, NowPlaying, PlaySheet, DeleteSheet, Cinema } = Object.fromEntries(Object.entries(pages).map(([k, f]) => [k, lazy(f)]));
+const { Stream, Downloads, Library, Services, Settings, Detail, Finder, NowPlaying, PlaySheet, DeleteSheet, Cinema, Indexers, Shared, Setup, Picker } = Object.fromEntries(Object.entries(pages).map(([k, f]) => [k, lazy(f)]));
 const ahead = () => { for (const f of Object.values(pages)) f().catch(() => {}); };
 
 const Ctx = createContext(null);
@@ -29,14 +30,15 @@ export const useApp = () => useContext(Ctx);
 const parse = () => {
   const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 's' && streamById(b)) return { view: 'stream', id: b, mood: c || null };
-  if (['downloads', 'library', 'services', 'settings'].includes(a)) return { view: a, tab: b || null };
+  if (['downloads', 'library', 'services', 'settings', 'indexers', 'shared', 'setup'].includes(a)) return { view: a, tab: b || null };
+  if (a === 'join' && b) return { view: 'join', code: b };
   return { view: 'home' };
 };
 const keyOf = (r) => (r.view === 'stream' ? `s-${r.id}` : r.view);
 
 export default function App() {
   const [opening, setOpening] = useState(openingMode);
-  const [auth, setAuth] = useState(null), [route, setRoute] = useState(parse), [toast, setToast] = useState(null);
+  const [auth, setAuth] = useState(null), [me, setMe] = useState(null), [pick, setPick] = useState(null), [route, setRoute] = useState(parse), [toast, setToast] = useState(null);
   const [detail, setDetail] = useState(null), [finder, setFinder] = useState(false), [updating, setUpdating] = useState(false);
   const [choose, setChoose] = useState(null), [doomed, setDoomed] = useState(null), [film, setFilm] = useState(null);
   const playerOpen = useAudio((s) => s.open && s.i >= 0);
@@ -51,7 +53,7 @@ export default function App() {
     };
     const out = () => setAuth(false);
     addEventListener('hashchange', go); addEventListener('radiant:signedout', out);
-    api('/session').then((s) => setAuth(s.authed)).catch(() => setAuth(false));
+    api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.authed && s.role === 'admin' && s.setup && !location.hash.startsWith('#/setup')) location.hash = '#/setup'; }).catch(() => setAuth(false));
     return () => { removeEventListener('hashchange', go); removeEventListener('radiant:signedout', out); };
   }, []);
   useEffect(() => {
@@ -70,10 +72,13 @@ export default function App() {
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, [auth]);
 
-  const locked = !!(detail || finder || updating || choose || doomed || film || playerOpen);
+  const locked = !!(detail || finder || updating || choose || doomed || film || playerOpen || pick);
+  const guest = me?.role === 'guest';
+  const signedIn = () => api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.role === 'guest' && !location.hash.startsWith('#/library')) location.hash = '#/library'; }).catch(() => setAuth(true));
 
   const say = useCallback((kind, msg) => { clearTimeout(timer.current); setToast({ kind, msg, id: Date.now() }); timer.current = setTimeout(() => setToast(null), 4600); }, []);
-  const open = useCallback((item, el) => openFrom(el, () => { setFinder(false); setDetail(item); }), []);
+  // Guests don't get title pages (they request and download); a card plays straight away
+  const open = useCallback((item, el) => (me?.role === 'guest' ? setChoose(item) : openFrom(el, () => { setFinder(false); setDetail(item); })), [me]);
   const close = useCallback(() => closeTo(() => setDetail(null)), []);
 
   // Starts one file in one player. `what` is the title it belongs to.
@@ -89,6 +94,7 @@ export default function App() {
   // Play: straight into your usual player when there's one file and you've picked one; otherwise ask.
   const play = useCallback(async (what, { ask = false } = {}) => {
     const usual = getPrefs().player;
+    if (!ask && usual === 'vlc-link') { setChoose({ ...what, vlc: true }); return; }
     if (!ask && usual) {
       try {
         const files = what.file ? [what.file] : await api(`/files?${what.hash ? `hash=${what.hash}` : `type=${what.type}&id=${what.id}`}`);
@@ -105,14 +111,25 @@ export default function App() {
 
   const value = useMemo(() => ({
     say, open, close, play, launch, update, remove: setDoomed, find: () => setFinder(true), replay: () => setOpening('full'), startUpdate: () => setUpdating(true),
-    signOut: async () => { await api('/logout', { method: 'POST' }).catch(() => {}); setAuth(false); },
-  }), [say, open, close, play, launch, update]);
+    signOut: async () => { await api('/logout', { method: 'POST' }).catch(() => {}); setAuth(false); setMe((m) => ({ ...m, role: null })); },
+    pickEpisodes: setPick, me, guest: me?.role === 'guest',
+  }), [say, open, close, play, launch, update, me]);
 
   return (
     <Ctx.Provider value={value}>
       <div className="backdrop" aria-hidden="true" />
-      {auth === false && opening === 'off' && <Login onIn={() => setAuth(true)} />}
-      {auth && (
+      {auth === false && opening === 'off' && (route.view === 'join' ? <Join code={route.code} onIn={signedIn} /> : <Login guestDoor={me?.guestDoor} onIn={signedIn} />)}
+      {auth && guest && (
+        <div className={`app guest ${opening !== 'off' ? 'waiting' : ''}`} inert={locked ? '' : undefined}>
+          <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>Skip to content</a>
+          <Nav route={route} guest />
+          <main id="main" tabIndex={-1} className="view">
+            <Suspense fallback={<div className="page wait" />}><Library tab={route.tab} guest /></Suspense>
+          </main>
+          <MiniPlayer />
+        </div>
+      )}
+      {auth && !guest && (
         <div className={`app ${opening !== 'off' ? 'waiting' : ''}`} inert={locked ? '' : undefined}>
           <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>Skip to content</a>
           <Nav route={route} />
@@ -123,19 +140,23 @@ export default function App() {
               {route.view === 'downloads' && <Downloads />}
               {route.view === 'library' && <Library tab={route.tab} />}
               {route.view === 'services' && <Services />}
+              {route.view === 'indexers' && <Indexers />}
               {route.view === 'settings' && <Settings tab={route.tab} />}
+              {route.view === 'shared' && <Shared />}
+              {route.view === 'setup' && <Setup step={route.tab} />}
             </Suspense>
           </main>
           <MiniPlayer />
         </div>
       )}
-      {auth && opening === 'off' && !locked && <UpdateNotice />}
+      {auth && !guest && opening === 'off' && !locked && <UpdateNotice />}
       <Suspense fallback={null}>
         {detail && <Detail key={`${detail.type}${detail.id}`} item={detail} />}
         {finder && <Finder onClose={() => setFinder(false)} />}
         {auth && playerOpen && <NowPlaying />}
         {choose && <PlaySheet what={choose} onClose={() => setChoose(null)} />}
         {doomed && <DeleteSheet what={doomed} onClose={() => setDoomed(null)} onDone={(d) => removed(doomed, d)} />}
+        {pick && <Picker release={pick} onClose={() => setPick(null)} />}
         {film && <Cinema {...film} onClose={() => setFilm(null)} onOther={() => { setFilm(null); setChoose(film.what); }} />}
       </Suspense>
       {updating && <Updating from={update?.version} onClose={() => setUpdating(false)} />}

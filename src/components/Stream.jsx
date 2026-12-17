@@ -7,7 +7,10 @@ import { load } from '../lib/data.js';
 import Card, { Bones } from './Card.jsx';
 import Albums from './Albums.jsx';
 import LightField from './LightField.jsx';
-import Releases from './Releases.jsx';
+import Releases, { VpnBanner } from './Releases.jsx';
+import MusicLibrary, { MusicAuto } from './MusicLibrary.jsx';
+import GamesHere from './GamesHere.jsx';
+import GameLibrary from './GameLibrary.jsx';
 
 export function useDebounced(v, ms = 400) {
   const [d, setD] = useState(v);
@@ -18,15 +21,18 @@ const Moods = ({ s, mood }) => (
   <nav className="chips" aria-label="Moods">{s.moods.map((m) => <a key={m.id} href={`#/s/${s.id}/${m.id}`} title={m.note} className={mood === m.id ? 'on' : ''} aria-current={mood === m.id || undefined}>{m.name}</a>)}</nav>
 );
 
+const asked = (mood) => (mood?.startsWith('find=') ? decodeURIComponent(mood.slice(5)) : '');
 function VideoStream({ s, mood }) {
   const { open, play } = useApp(), art = useRef(null), more = useRef(null), busy = useRef(false);
-  const m = s.moods.find((x) => x.id === mood) || s.moods[0], [q, setQ] = useState(''), dq = useDebounced(q.trim());
+  const m = s.moods.find((x) => x.id === mood) || s.moods[0], [q, setQ] = useState(() => asked(mood)), dq = useDebounced(q.trim());
   const [d, setD] = useState({ key: '', items: [], error: null, page: 0, end: false });
   const key = dq ? `q:${dq}` : m.id, loading = d.key !== key;
+  // Anime is the TV and movie catalog narrowed by TMDB's anime keyword; a mood can switch to films
+  const type = m.type || s.type, tag = (xs) => (s.anime ? xs.map((x) => ({ ...x, anime: true })) : xs);
   const get = (page) => {
-    if (dq) return api(`/search?q=${encodeURIComponent(dq)}&type=${s.type}`);
-    const query = new URLSearchParams(); if (page > 1 || m.genre) query.set('page', page); if (m.genre) query.set('genre', m.genre);
-    return load(`/discover/${s.discover}${query.size ? `?${query}` : ''}`, 5 * 60 * 1000);
+    if (dq) return api(`/search?q=${encodeURIComponent(dq)}&type=${type}`).then(tag);
+    const query = new URLSearchParams(); if (page > 1 || m.genre || s.keywords) query.set('page', page); if (m.genre) query.set('genre', m.genre); if (s.keywords) query.set('keywords', s.keywords);
+    return load(`/discover/${m.discover || s.discover}${query.size ? `?${query}` : ''}`, 5 * 60 * 1000).then(tag);
   };
   useEffect(() => {
     let live = true; busy.current = false;
@@ -69,25 +75,42 @@ function VideoStream({ s, mood }) {
   );
 }
 
+const MUSIC_TABS = [['find', 'Find releases'], ['auto', 'Get it automatically'], ['mine', 'My library']];
+const GAME_TABS = [['find', 'Find games'], ['library', 'Game library'], ['here', 'Downloaded']];
 function IndexerStream({ s, mood }) {
-  const [q, setQ] = useState(''), [run, setRun] = useState('');
-  useEffect(() => { setRun(''); setQ(''); }, [mood]);
-  const m = s.moods.find((x) => x.id === mood), query = run || m?.query || '', audio = s.id !== 'books';
+  const [q, setQ] = useState(() => asked(mood)), [run, setRun] = useState(() => asked(mood)), [tab, setTab] = useState('find');
+  useEffect(() => { setRun(asked(mood)); setQ(asked(mood)); }, [mood]);
+  const m = s.moods.find((x) => x.id === mood), query = run || m?.query || '', searching = !!run || !!m, audio = !['books', 'games'].includes(s.id);
+  const auto = s.lidarr && tab === 'auto';
   return (
     <div className="page">
       <section className="field">
         <LightField kind={s.id} />
         <div className="field-copy">
           <h1>{s.name}</h1><p>{s.tagline}</p>
-          <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
-            <label className="search large"><MagnifyingGlass size={21} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Find ${s.name.toLowerCase()} to download`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : 'Title or author'} /></label>
-            <button className="btn lit" disabled={!q.trim()}>Find</button>
-          </form>
+          {s.lidarr && <nav className="seg field-tabs" aria-label="Music">{MUSIC_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
+          {s.games && <nav className="seg field-tabs" aria-label="Games">{GAME_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
+          {tab !== 'mine' && tab !== 'library' && tab !== 'here' && (
+            <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
+              <label className="search large"><MagnifyingGlass size={21} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={auto ? 'Find an artist or album for Lidarr' : `Find ${s.name.toLowerCase()} to download`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : s.id === 'games' ? 'Game title' : 'Title or author'} /></label>
+              <button className={`btn ${q.trim() ? 'lit' : 'tile'}`} disabled={!q.trim()}>{auto ? 'Look up' : 'Find'}</button>
+            </form>
+          )}
         </div>
       </section>
-      <Moods s={s} mood={run ? null : mood} />
-      {query && <section className="block"><div className="block-head"><h2>{run ? <>Results for &ldquo;{run}&rdquo;</> : m.name}</h2><a className="btn tile small" href={`#/s/${s.id}`} onClick={() => setRun('')}>Clear</a></div><Releases query={query} stream={s.id} /></section>}
-      {audio && !query && <section className="block"><h2>On this PC</h2><Albums kind={s.id} empty={<div className="empty"><h3>Nothing to play yet</h3><p>Search above or pick a mood. What you download plays right here.</p></div>} /></section>}
+      {s.games && tab === 'find' && <VpnBanner />}
+      {tab === 'library' ? <GameLibrary />
+        : tab === 'here' ? <GamesHere />
+        : tab === 'mine' ? <MusicLibrary />
+        : auto ? <MusicAuto query={run} />
+        : (
+          <>
+            <Moods s={s} mood={run ? null : mood} />
+            {searching && <section className="block"><div className="block-head"><h2>{run ? <>Results for &ldquo;{run}&rdquo;</> : m.name}</h2><a className="btn tile small" href={`#/s/${s.id}`} onClick={() => setRun('')}>Clear</a></div><Releases query={query} stream={s.id} sub={!run && m?.cats} vpnShown={!!s.games} /></section>}
+            {audio && !searching && <section className="block"><h2>On this PC</h2><Albums kind={s.id} empty={<div className="empty"><h3>Nothing to play yet</h3><p>Search above or pick a mood. What you download plays right here.</p></div>} /></section>}
+            {s.games && !searching && <GamesHere />}
+          </>
+        )}
     </div>
   );
 }

@@ -26,10 +26,10 @@ export function Shelf({ title, href, children, className = '' }) {
 }
 
 // A shelf that fetches its titles when you scroll near it.
-export default function Row({ title, path, href, shape = 'tall', ranked = false }) {
+export default function Row({ title, path, href, shape = 'tall', ranked = false, anime = false }) {
   const [ref, near] = useNear(), { data, error } = useData(near ? path : null, { maxAge: 5 * 60 * 1000 });
   if (error && !data) return null;
-  const items = (data || []).filter((x) => shape === 'tall' || x.backdrop);
+  const items = (data || []).filter((x) => shape === 'tall' || x.backdrop).map((x) => (anime ? { ...x, anime: true } : x));
   if (data && !items.length) return null;
   return (
     <div ref={ref} className={`lazy ${shape}`}>

@@ -1,0 +1,98 @@
+// Jellyfin: short-lived stream links for VLC, watch-only rules for shared accounts, library refresh.
+// The API key stays here. A VLC link carries a token of a separate, hidden "radiant-player" user,
+// made for that one link and signed out (deleted) after a few hours.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const DATA = process.env.DATA_DIR || '/data';
+const TOKENS = path.join(DATA, 'vlc-links.json');
+const PLAYER = path.join(DATA, 'jellyfin-player.json');
+const env = (k, d = '') => (process.env[k] ?? d).trim();
+const HOURS = 6;
+const fail = (status, msg) => Object.assign(new Error(msg), { status });
+
+export default function jellyfin({ log = console.log } = {}) {
+  const J = { url: env('JELLYFIN_URL', 'http://jellyfin:8096'), key: env('JELLYFIN_API_KEY') };
+  const ok = () => !!J.key;
+  const auth = (token, device = 'radiant-server') => `MediaBrowser Client="Radiant", Device="Radiant", DeviceId="${device}", Version="2.3.0"${token ? `, Token="${token}"` : ''}`;
+  async function jf(p, { method = 'GET', body, token = J.key, device } = {}) {
+    if (!ok()) throw fail(503, "Jellyfin isn't connected to Radiant yet (no JELLYFIN_API_KEY).");
+    const r = await fetch(J.url + p, { method, headers: { Authorization: auth(token, device), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) })
+      .catch(() => { throw fail(502, "Couldn't reach Jellyfin."); });
+    const t = await r.text();
+    if (!r.ok) throw fail(r.status, `Jellyfin: ${t.slice(0, 160) || r.status}`);
+    return t ? JSON.parse(t) : null;
+  }
+
+  // ---- Items by file path (Radiant's paths are relative to /data; Jellyfin sees /data/media) ----
+  let index = { at: 0, byPath: new Map() };
+  async function reindex() {
+    const d = await jf('/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Audio&Fields=Path,ParentIndexNumber,IndexNumber,SeriesName&EnableImages=false&EnableUserData=false');
+    index = { at: Date.now(), byPath: new Map((d.Items || []).filter((i) => i.Path).map((i) => [i.Path, i])) };
+  }
+  async function itemFor(rel) {
+    const p = '/data/' + String(rel).replace(/^\/+/, '');
+    if (Date.now() - index.at > 5 * 60e3 || !index.byPath.has(p)) await reindex().catch((e) => log('jellyfin index:', e.message));
+    return index.byPath.get(p) || null;
+  }
+
+  // ---- The hidden player user, and one token per link ----
+  async function player() {
+    let p = await fs.readFile(PLAYER, 'utf8').then(JSON.parse).catch(() => null);
+    const users = await jf('/Users');
+    let u = users.find((x) => x.Name === 'radiant-player');
+    if (!u || !p) {
+      if (u) await jf(`/Users/${u.Id}`, { method: 'DELETE' });
+      p = { password: crypto.randomBytes(24).toString('base64url') };
+      u = await jf('/Users/New', { method: 'POST', body: { Name: 'radiant-player', Password: p.password } });
+      await fs.writeFile(PLAYER, JSON.stringify(p));
+    }
+    // Hidden, plays everything, can't download, change anything or sign in to the web page from a list
+    const pol = (await jf(`/Users/${u.Id}`)).Policy;
+    await jf(`/Users/${u.Id}/Policy`, { method: 'POST', body: { ...pol, IsAdministrator: false, IsHidden: true, EnableAllFolders: true, EnableMediaPlayback: true, EnableContentDownloading: false, EnableSyncTranscoding: false, EnableMediaConversion: false, EnableContentDeletion: false, EnableLiveTvAccess: false, EnableLiveTvManagement: false, EnableRemoteControlOfOtherUsers: false, EnableSharedDeviceControl: false, EnablePublicSharing: false, EnableRemoteAccess: true } });
+    return { name: 'radiant-player', password: p.password };
+  }
+  async function linkToken() {
+    const p = await player(), device = 'radiant-vlc-' + crypto.randomBytes(6).toString('hex');
+    const r = await jf('/Users/AuthenticateByName', { method: 'POST', token: null, device, body: { Username: p.name, Pw: p.password } });
+    const list = await fs.readFile(TOKENS, 'utf8').then(JSON.parse).catch(() => []);
+    list.push({ device, exp: Date.now() + HOURS * 3600e3 });
+    await fs.writeFile(TOKENS, JSON.stringify(list));
+    return r.AccessToken;
+  }
+  // Links older than a few hours stop working: their device (and so the token) is removed
+  async function sweep() {
+    const list = await fs.readFile(TOKENS, 'utf8').then(JSON.parse).catch(() => []);
+    const keep = [];
+    for (const t of list) {
+      if (t.exp > Date.now()) { keep.push(t); continue; }
+      await jf(`/Devices?id=${encodeURIComponent(t.device)}`, { method: 'DELETE' }).catch((e) => { if (e.status !== 404) { keep.push(t); log('vlc sweep:', e.message); } });
+    }
+    await fs.writeFile(TOKENS, JSON.stringify(keep)).catch(() => {});
+  }
+
+  // ---- Shared accounts stay watch-only, whatever was clicked in Jellyfin ----
+  async function enforce() {
+    if (!ok()) return 0;
+    let n = 0;
+    for (const u of await jf('/Users')) {
+      const p = u.Policy || {};
+      if (p.IsAdministrator || u.Name === 'radiant-player') continue;
+      if (p.EnableContentDownloading || p.EnableSyncTranscoding || p.EnableMediaConversion || p.EnableContentDeletion || p.EnableLiveTvManagement) {
+        await jf(`/Users/${u.Id}/Policy`, { method: 'POST', body: { ...p, EnableContentDownloading: false, EnableSyncTranscoding: false, EnableMediaConversion: false, EnableContentDeletion: false, EnableLiveTvManagement: false } });
+        n++;
+      }
+    }
+    return n;
+  }
+  async function deleteUser(name) {
+    const u = (await jf('/Users')).find((x) => x.Name === name && !x.Policy?.IsAdministrator && x.Name !== 'radiant-player');
+    if (u) await jf(`/Users/${u.Id}`, { method: 'DELETE' });
+    return !!u;
+  }
+  const refresh = () => jf('/Library/Refresh', { method: 'POST' });
+  const users = () => jf('/Users');
+
+  return { ok, itemFor, linkToken, sweep, enforce, deleteUser, refresh, users };
+}

@@ -5,9 +5,13 @@ services:
     image: radiant:latest
     container_name: radiant
     env_file: ./radiant/radiant.env
+    environment:
+      LAN_IP: ${LAN_IP}          # shown in the phone notification address
+      HOST_DATA_DIR: 'D:\data'   # where /media is on Windows, for the game virus scan
     volumes:
       - radiant_data:/data   # updates installed from inside the app
       - D:/data:/media:ro    # plays your files; Radiant can only read here
+      - ./scanner:/scanner   # hands finished games to the Windows Defender task (scanner\install-task.ps1)
     ports:
       - 3000:3000
     restart: unless-stopped
