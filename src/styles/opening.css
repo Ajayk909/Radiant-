@@ -1,0 +1,8 @@
+/* ---- The opening ---- */
+html.opening { overflow: hidden; }
+.ident { position: fixed; inset: 0; z-index: 100; background: #040304; cursor: pointer; --u: min(132dvh, 105vw); }
+.ident canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ident-word { position: absolute; left: 50%; top: calc(50% + .085 * var(--u)); transform: translateX(-50%); font-size: calc(.078 * var(--u)); font-weight: 800; font-stretch: 125%; letter-spacing: .13em; text-indent: .13em; line-height: 1.2; color: #fbf4ee; white-space: nowrap; opacity: 0; --lit: 0%; mask-image: linear-gradient(90deg, transparent calc(50% - var(--lit)), #000 calc(62% - var(--lit)), #000 calc(38% + var(--lit)), transparent calc(50% + var(--lit))); }
+.ident.plain .ident-word { opacity: 1; mask-image: none; }
+.ident-mark { position: absolute; left: 50%; bottom: calc(50% - .04 * var(--u)); translate: -50% 0; }
+.mark { display: block; overflow: visible; }

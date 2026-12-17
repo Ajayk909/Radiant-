@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { MagnifyingGlass, ArrowRight } from '@phosphor-icons/react';
-import { api } from '../api.js';
+import { Info, MagnifyingGlass, Play } from '@phosphor-icons/react';
+import { api, tmdb } from '../api.js';
 import { streamById } from '../data.js';
 import { useApp } from '../App.jsx';
-import Poster, { LitGrid, SkeletonGrid } from './Poster.jsx';
+import { load } from '../lib/data.js';
+import Card, { Bones } from './Card.jsx';
+import Albums from './Albums.jsx';
 import LightField from './LightField.jsx';
 import Releases from './Releases.jsx';
 
@@ -12,103 +14,84 @@ export function useDebounced(v, ms = 400) {
   useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]);
   return d;
 }
-
-// Moods are set large, like a marquee board: the chosen one is lit.
-function Moods({ s, mood }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const box = ref.current, el = box?.querySelector('.on');
-    if (el) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.offsetWidth / 2, behavior: 'smooth' });
-  }, [mood]);
-  return (
-    <nav className="moods" ref={ref} aria-label="Moods">
-      {s.moods.map((m) => <a key={m.id} href={`#/s/${s.id}/${m.id}`} title={m.note} className={mood === m.id ? 'on' : ''} aria-current={mood === m.id || undefined}>{m.name}</a>)}
-    </nav>
-  );
-}
+const Moods = ({ s, mood }) => (
+  <nav className="chips" aria-label="Moods">{s.moods.map((m) => <a key={m.id} href={`#/s/${s.id}/${m.id}`} title={m.note} className={mood === m.id ? 'on' : ''} aria-current={mood === m.id || undefined}>{m.name}</a>)}</nav>
+);
 
 function VideoStream({ s, mood }) {
-  const { open, setArt } = useApp();
-  const m = s.moods.find((x) => x.id === mood) || s.moods[0];
-  const [q, setQ] = useState('');
-  const dq = useDebounced(q.trim());
+  const { open, play } = useApp(), art = useRef(null), more = useRef(null), busy = useRef(false);
+  const m = s.moods.find((x) => x.id === mood) || s.moods[0], [q, setQ] = useState(''), dq = useDebounced(q.trim());
   const [d, setD] = useState({ key: '', items: [], error: null, page: 0, end: false });
-  const more = useRef(null), busy = useRef(false);
   const key = dq ? `q:${dq}` : m.id, loading = d.key !== key;
-  const fetchPage = (page) => (dq ? api(`/search?q=${encodeURIComponent(dq)}&type=${s.type}`)
-    : api(`/discover/${s.discover}?page=${page}${m.genre ? `&genre=${encodeURIComponent(m.genre)}` : ''}`));
-
+  const get = (page) => {
+    if (dq) return api(`/search?q=${encodeURIComponent(dq)}&type=${s.type}`);
+    const query = new URLSearchParams(); if (page > 1 || m.genre) query.set('page', page); if (m.genre) query.set('genre', m.genre);
+    return load(`/discover/${s.discover}${query.size ? `?${query}` : ''}`, 5 * 60 * 1000);
+  };
   useEffect(() => {
     let live = true; busy.current = false;
-    fetchPage(1).then((items) => live && setD({ key, items, error: null, page: 1, end: !!dq || !items.length }))
-      .catch((e) => live && setD({ key, items: [], error: e.message, page: 1, end: true }));
+    get(1).then((items) => live && setD({ key, items, error: null, page: 1, end: !!dq || !items.length })).catch((e) => live && setD({ key, items: [], error: e.message, page: 1, end: true }));
     return () => { live = false; };
   }, [s.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
-
   useEffect(() => {
     if (!more.current || loading || d.end) return undefined;
     const io = new IntersectionObserver(([e]) => {
       if (!e.isIntersecting || busy.current) return;
       busy.current = true;
-      fetchPage(d.page + 1).then((xs) => setD((o) => {
+      get(d.page + 1).then((xs) => setD((o) => {
         if (o.key !== key) return o;
         const have = new Set(o.items.map((x) => x.id));
         return { ...o, items: [...o.items, ...xs.filter((x) => !have.has(x.id))], page: o.page + 1, end: !xs.length };
       })).catch(() => setD((o) => (o.key === key ? { ...o, end: true } : o))).finally(() => { busy.current = false; });
-    }, { rootMargin: '700px' });
-    io.observe(more.current);
-    return () => io.disconnect();
+    }, { rootMargin: '900px' });
+    io.observe(more.current); return () => io.disconnect();
   }, [d, loading]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const hero = !loading && !dq ? d.items.find((x) => x.backdrop) : null;
-  useEffect(() => { setArt(hero?.backdrop || d.items[0]?.poster || null); }, [hero, d.items, setArt]);
-  const rest = hero ? d.items.filter((x) => x !== hero) : d.items;
+  const hero = !loading && !dq ? d.items.find((x) => x.backdrop) : null, rest = hero ? d.items.filter((x) => x !== hero) : d.items, have = hero?.status === 5;
   return (
-    <>
-      <div className={`marquee ${dq ? 'small' : ''}`}>
-        {hero && <div className="marquee-art" key={hero.id} style={{ backgroundImage: `url("${hero.backdrop}")` }} />}
-        <div className="marquee-top page-pad">
-          <h1>{s.name}</h1>
-          <label className="search"><MagnifyingGlass size={18} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${s.name.toLowerCase()}`} placeholder={`Search ${s.name.toLowerCase()}`} /></label>
-        </div>
-        {!dq && <Moods s={s} mood={m.id} />}
-        {!dq && (
-          <div className="marquee-copy page-pad" key={hero?.id || 'wait'}>
-            {hero && <><h2>{hero.title}</h2><p>{hero.overview}</p><button className="btn lit" onClick={() => open(hero)}>See more <ArrowRight size={18} weight="bold" /></button></>}
+    <div className="page">
+      <header className="page-head"><h1>{s.name}</h1><label className="search"><MagnifyingGlass size={18} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${s.name.toLowerCase()}`} placeholder={`Search ${s.name.toLowerCase()}`} /></label></header>
+      {!dq && <Moods s={s} mood={m.id} />}
+      {!dq && loading && <section className="hero small bone" />}
+      {hero && (
+        <section className="hero small">
+          <div className="hero-art" key={hero.id} ref={art} style={{ backgroundImage: `url("${tmdb(hero.backdrop, 'w1280')}")` }} />
+          <div className="hero-copy"><h2>{hero.title}</h2><p className="say">{hero.overview}</p>
+            <div className="actions">{have && <button className="btn white" onClick={() => play(hero)}><Play size={19} weight="fill" />Play</button>}<button className={`btn ${have ? 'frost' : 'white'}`} onClick={() => open(hero, art.current)}><Info size={20} />More info</button></div>
           </div>
-        )}
-      </div>
-      <div className="page-pad after-marquee">
-        {dq && <h2 className="results">Results for &ldquo;{dq}&rdquo;</h2>}
-        {loading ? <SkeletonGrid /> : d.error ? <div className="note">{d.error}</div>
-          : !d.items.length ? <div className="empty"><h3>No matches</h3><p>Check the spelling, or try a shorter title.</p></div>
-          : <LitGrid>{rest.map((it, i) => <Poster key={it.id} item={it} i={i % 20} onOpen={open} />)}</LitGrid>}
-        {!loading && !d.end && <div ref={more} className="more" />}
-      </div>
-    </>
+        </section>
+      )}
+      {dq && <h2 className="results">Results for &ldquo;{dq}&rdquo;</h2>}
+      {loading ? <div className="grid"><Bones n={14} /></div> : d.error ? <div className="note">{d.error}</div>
+        : !d.items.length ? <div className="empty"><h3>No matches</h3><p>Check the spelling, or try a shorter title.</p></div>
+        : <div className="grid">{rest.map((x) => <Card key={x.id} item={x} />)}</div>}
+      {!loading && !d.end && <div ref={more} className="more" />}
+    </div>
   );
 }
 
 function IndexerStream({ s, mood }) {
   const [q, setQ] = useState(''), [run, setRun] = useState('');
   useEffect(() => { setRun(''); setQ(''); }, [mood]);
-  const m = s.moods.find((x) => x.id === mood), query = run || m?.query || '';
+  const m = s.moods.find((x) => x.id === mood), query = run || m?.query || '', audio = s.id !== 'books';
   return (
-    <>
-      <div className={`marquee field ${query ? 'small' : ''}`}>
-        <LightField kind={s.id} active />
-        <div className="marquee-top page-pad"><h1>{s.name}</h1></div>
-        <Moods s={s} mood={run ? null : mood} />
-        <form className="page-pad big-search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
-          <label className="search large"><MagnifyingGlass size={22} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${s.name.toLowerCase()}`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : 'Title or author'} /></label>
-          <button className="btn lit" disabled={!q.trim()}>Search</button>
-        </form>
-      </div>
-      {query && <div className="page-pad after-marquee"><h2 className="results">{run ? <>Results for &ldquo;{run}&rdquo;</> : m.name}</h2><Releases query={query} stream={s.id} /></div>}
-    </>
+    <div className="page">
+      <section className="field">
+        <LightField kind={s.id} />
+        <div className="field-copy">
+          <h1>{s.name}</h1><p>{s.tagline}</p>
+          <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
+            <label className="search large"><MagnifyingGlass size={21} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Find ${s.name.toLowerCase()} to download`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : 'Title or author'} /></label>
+            <button className="btn lit" disabled={!q.trim()}>Find</button>
+          </form>
+        </div>
+      </section>
+      <Moods s={s} mood={run ? null : mood} />
+      {query && <section className="block"><div className="block-head"><h2>{run ? <>Results for &ldquo;{run}&rdquo;</> : m.name}</h2><a className="btn tile small" href={`#/s/${s.id}`} onClick={() => setRun('')}>Clear</a></div><Releases query={query} stream={s.id} /></section>}
+      {audio && !query && <section className="block"><h2>On this PC</h2><Albums kind={s.id} empty={<div className="empty"><h3>Nothing to play yet</h3><p>Search above or pick a mood. What you download plays right here.</p></div>} /></section>}
+    </div>
   );
 }
 export default function Stream({ id, mood }) {
   const s = streamById(id);
-  return s.kind === 'video' ? <VideoStream s={s} mood={mood} /> : <IndexerStream s={s} mood={mood} />;
+  return s.kind === 'video' ? <VideoStream key={id} s={s} mood={mood} /> : <IndexerStream key={id} s={s} mood={mood} />;
 }

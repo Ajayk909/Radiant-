@@ -1,15 +1,20 @@
-// Builds the app/taskbar icons (static PNGs) from the first frame of public/icon.gif.
-// Windows and browsers can't animate an installed app's icon; the GIF animates inside the app.
+// Builds the app icons and the in-app logo from scripts/logo-source.png (the smile).
+// The face is cut out of its background as a circle; installed apps that need a full square get it on pink.
 import sharp from 'sharp';
 import fs from 'node:fs';
-const src = 'public/icon.gif';
-if (!fs.existsSync(src)) { console.log('No public/icon.gif; using the built-in Radiant mark.'); process.exit(0); }
-for (const size of [192, 512]) {
-  const pad = Math.round(size * 0.06);
-  const inner = await sharp(src, { animated: false }).resize(size - pad * 2, size - pad * 2, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
-  const mask = Buffer.from(`<svg width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="${size * 0.22}" fill="#fff"/></svg>`);
-  await sharp({ create: { width: size, height: size, channels: 4, background: '#0b0c12' } })
-    .composite([{ input: inner, gravity: 'center' }, { input: mask, blend: 'dest-in' }])
-    .png().toFile(`public/icon-${size}.png`);
-  console.log(`public/icon-${size}.png`);
-}
+const CX = 422, CY = 432, R = 375; // the sticker's circle in the source picture
+const box = { left: CX - R, top: CY - R, width: R * 2, height: R * 2 };
+const ring = Buffer.from(`<svg width="${R * 2}" height="${R * 2}"><circle cx="${R}" cy="${R}" r="${R - 2}" fill="#fff"/></svg>`);
+const face = await sharp('scripts/logo-source.png').flatten({ background: '#ffffff' }).extract(box).ensureAlpha().composite([{ input: ring, blend: 'dest-in' }]).png().toBuffer();
+const png = (n) => sharp(face).resize(n, n).png({ compressionLevel: 9 }).toBuffer();
+for (const n of [192, 512]) fs.writeFileSync(`public/icon-${n}.png`, await png(n));
+await sharp(face).resize(256, 256).webp({ quality: 90 }).toFile('public/logo.webp');
+const bg = Buffer.from('<svg width="512" height="512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe3ea"/><stop offset="1" stop-color="#ffb9ce"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/></svg>');
+await sharp(bg).composite([{ input: await png(380), gravity: 'center' }]).png().toFile('public/icon-maskable.png');
+// A Windows .ico for shortcuts (PNG images inside an icon container)
+const sizes = [16, 32, 48, 256], imgs = await Promise.all(sizes.map(png)), head = Buffer.alloc(6 + 16 * sizes.length);
+head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+let at = head.length;
+imgs.forEach((b, i) => { const o = 6 + i * 16; head[o] = sizes[i] % 256; head[o + 1] = sizes[i] % 256; head.writeUInt16LE(1, o + 4); head.writeUInt16LE(32, o + 6); head.writeUInt32LE(b.length, o + 8); head.writeUInt32LE(at, o + 12); at += b.length; });
+fs.writeFileSync('public/icon.ico', Buffer.concat([head, ...imgs]));
+console.log('public: icon-192, icon-512, icon-maskable, icon.ico, logo.webp');

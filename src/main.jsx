@@ -5,5 +5,7 @@ import './lib/prefs.js';
 import './styles/base.css';
 import './styles/browse.css';
 import './styles/manage.css';
+import './styles/player.css';
+import './styles/opening.css';
 import App from './App.jsx';
 createRoot(document.getElementById('root')).render(<App />);

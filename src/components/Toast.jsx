@@ -1,11 +1,14 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useState } from 'react';
 import { WarningCircle } from '@phosphor-icons/react';
 import Lottie from './Lottie.jsx';
 export default function Toast({ t }) {
+  const [shown, setShown] = useState(t); // the last message stays a moment longer, to fade out
+  useEffect(() => { if (t) { setShown(t); return undefined; } const id = setTimeout(() => setShown(null), 260); return () => clearTimeout(id); }, [t]);
+  const x = t || shown;
   return (
-    <div aria-live="polite"><AnimatePresence>{t && (
-      <motion.div key={t.id} className={`toast glass ${t.kind}`} initial={{ opacity: 0, y: -24, x: '-50%', scaleX: 0.6 }} animate={{ opacity: 1, y: 0, x: '-50%', scaleX: 1 }} exit={{ opacity: 0, y: -16, x: '-50%' }} transition={{ type: 'spring', stiffness: 320, damping: 26 }}>
-        {t.kind === 'ok' ? <Lottie name="success" size={34} loop={false} /> : <WarningCircle size={22} weight="fill" />}<span>{t.msg}</span>
-      </motion.div>)}</AnimatePresence></div>
+    <div aria-live="polite">{x && (
+      <div key={x.id} className={`toast glass ${x.kind} ${t ? '' : 'bye'}`}>
+        {x.kind === 'ok' ? <Lottie name="success" size={36} loop={false} /> : <WarningCircle size={24} weight="fill" />}<span>{x.msg}</span>
+      </div>)}</div>
   );
 }

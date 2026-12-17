@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { isStill } from '../lib/prefs.js';
 // Streams without artwork are drawn in light: strings for music, sound waves for audiobooks, pages for books.
-const C = ['255,203,107', '255,154,66', '249,85,46', '216,30,60'];
+const C = ['255,96,150', '255,138,118', '196,120,240', '110,176,250'];
 const draw = {
   music(g, w, h, t, e) {
     const n = 26;
@@ -37,7 +37,7 @@ export default function LightField({ kind, active = true }) {
     const paint = () => {
       const r = c.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight, d = Math.min(devicePixelRatio || 1, 1.5); if (!r.width) return;
       if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
-      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); g.globalCompositeOperation = 'lighter'; draw[kind](g, w, h, t, e);
+      g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); draw[kind](g, w, h, t, e);
     };
     const loop = (now) => {
       raf = requestAnimationFrame(loop);

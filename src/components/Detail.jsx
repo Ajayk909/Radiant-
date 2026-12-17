@@ -1,58 +1,73 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Star, Play, Check, Sparkle, ListMagnifyingGlass } from '@phosphor-icons/react';
-import { api, tmdb } from '../api.js';
+import { CaretDown, Check, FilmReel, ListMagnifyingGlass, Play, Sparkle, Star, Trash, X } from '@phosphor-icons/react';
+import { api, fmtBytes, tmdb } from '../api.js';
 import { useApp } from '../App.jsx';
+import { stale, useData } from '../lib/data.js';
+import { useDialog } from './Sheet.jsx';
 import Releases from './Releases.jsx';
-import Lottie from './Lottie.jsx';
+import Card from './Card.jsx';
+
+function Episodes({ item, files }) {
+  const { play } = useApp(), seasons = [...new Set(files.map((f) => f.season))], [s, setS] = useState(seasons[0]);
+  return (
+    <section className="block">
+      <div className="block-head">
+        <h2>Episodes on this PC</h2>
+        {seasons.length > 1 && <div className="seg">{seasons.map((n) => <button key={n} className={n === s ? 'on' : ''} aria-pressed={n === s} onClick={() => setS(n)}>{n ? `Season ${n}` : 'Specials'}</button>)}</div>}
+      </div>
+      <ul className="files">{files.filter((f) => f.season === s).map((f) => <li key={f.file}><button onClick={() => play({ ...item, file: f })}><Play size={16} weight="fill" /><span>{f.label}</span><small>{fmtBytes(f.size)}</small></button></li>)}</ul>
+    </section>
+  );
+}
 
 export default function Detail({ item }) {
-  const { close, say } = useApp();
-  const [d, setD] = useState(item), [rel, setRel] = useState(false), [req, setReq] = useState(null);
-  const box = useRef(null), relRef = useRef(null), back = useRef(document.activeElement);
-  useEffect(() => {
-    let live = true; box.current.focus();
-    api(`/details/${item.type}/${item.id}`).then((x) => live && setD((o) => ({ ...x, poster: o.poster || x.poster }))).catch(() => {});
-    const k = (e) => {
-      if (e.key === 'Escape') close();
-      if (e.key !== 'Tab') return;
-      const f = [...box.current.querySelectorAll('a[href],button:not([disabled]),input')], a = document.activeElement;
-      if (!f.length) return;
-      if (e.shiftKey && (a === f[0] || a === box.current)) { e.preventDefault(); f.at(-1).focus(); }
-      else if (!e.shiftKey && a === f.at(-1)) { e.preventDefault(); f[0].focus(); }
-    };
-    addEventListener('keydown', k);
-    const b = back.current;
-    return () => { live = false; removeEventListener('keydown', k); setTimeout(() => b?.isConnected && b.focus({ preventScroll: true }), 0); };
-  }, [item, close]);
+  const { close, say, play, remove } = useApp(), box = useDialog(close), relRef = useRef(null);
+  const [rel, setRel] = useState(false), [req, setReq] = useState(null), [tape, setTape] = useState(false);
+  const { data } = useData(`/details/${item.type}/${item.id}`, { maxAge: 60000 });
+  const d = { ...item, ...data, poster: data?.poster || item.poster, backdrop: data?.backdrop || item.backdrop };
+  const owned = d.status === 5 || d.status === 4 || item.have > 0;
+  const { data: files } = useData(owned ? `/files?type=${item.type}&id=${item.id}` : null, { maxAge: 60000 });
+  const { data: like } = useData(data ? `/similar/${item.type}/${item.id}` : null, { maxAge: 10 * 60 * 1000 });
   useEffect(() => { if (rel) relRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [rel]);
+  const me = { id: item.id, type: item.type, title: d.title, poster: d.poster, backdrop: d.backdrop, year: d.year };
   const request = async () => {
     setReq('busy');
-    try { await api('/request', { method: 'POST', body: { type: item.type, id: item.id } }); setReq('done'); say('ok', `${item.type === 'tv' ? 'Sonarr' : 'Radarr'} will fetch ${d.title}.`); }
+    try { await api('/request', { method: 'POST', body: { type: item.type, id: item.id } }); setReq('done'); stale('/details', '/downloads'); say('ok', `${item.type === 'tv' ? 'Sonarr' : 'Radarr'} will fetch ${d.title}.`); }
     catch (e) { setReq(null); say('err', e.message); }
   };
-  const asked = req === 'done' || [2, 3].includes(d.status);
-  const facts = [d.year, d.runtime ? `${Math.floor(d.runtime / 60) ? `${Math.floor(d.runtime / 60)}h ` : ''}${d.runtime % 60}m` : null,
-    d.seasons ? `${d.seasons} season${d.seasons > 1 ? 's' : ''}` : null, d.genres?.slice(0, 3).join(', ')].filter(Boolean);
+  const asked = req === 'done' || [2, 3].includes(d.status), one = files?.length === 1 && files[0];
+  const facts = [d.year, d.runtime ? `${Math.floor(d.runtime / 60) ? `${Math.floor(d.runtime / 60)}h ` : ''}${d.runtime % 60}m` : null, d.seasons ? `${d.seasons} season${d.seasons > 1 ? 's' : ''}` : null, d.genres?.slice(0, 3).join(', ')].filter(Boolean);
   return (
-    <div className="detail" role="dialog" aria-modal="true" aria-label={d.title} tabIndex={-1} ref={box}>
-      <div className="detail-art" style={{ backgroundImage: `url("${d.backdrop || d.poster}")` }} />
-      <button className="btn glass round detail-x" onClick={close} aria-label="Close"><X size={20} weight="bold" /></button>
-      <div className="detail-main page-pad">
-        <div className="detail-poster"><img src={tmdb(d.poster, 'w342')} alt="" /></div>
-        <div className="detail-copy">
-          <h1>{d.title}</h1>
-          <p className="facts">{facts.map((f) => <span key={f}>{f}</span>)}{d.rating ? <span><Star size={14} weight="fill" /> {d.rating.toFixed(1)}</span> : null}</p>
-          {d.tagline && <p className="tagline">{d.tagline}</p>}
-          <p className="overview">{d.overview}</p>
+    <div className="scrim tall" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="title" role="dialog" aria-modal="true" aria-label={d.title} tabIndex={-1} ref={box}>
+        <div className="title-top">
+          <div className="title-art" style={{ backgroundImage: `url("${tmdb(d.backdrop || d.poster, d.backdrop ? 'w1280' : 'w780')}")` }} />
+          {tape && d.trailer && <iframe className="tape" src={`https://www.youtube-nocookie.com/embed/${d.trailer}?autoplay=1&rel=0`} title={`${d.title} trailer`} allow="autoplay; encrypted-media; fullscreen" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />}
+          <button className="btn frost round title-x" onClick={close} aria-label="Close"><X size={20} weight="bold" /></button>
+          {!tape && <div className="title-name"><h1>{d.title}</h1>{d.tagline && <p>{d.tagline}</p>}</div>}
+        </div>
+        <div className="title-body">
           <div className="actions">
-            {d.status === 5 ? <a className="btn lit" href={`${location.protocol}//${location.hostname}:32400/web`} target="_blank" rel="noreferrer"><Play size={18} weight="fill" />Watch in Plex</a>
-              : asked ? <span className="btn done">{req === 'done' ? <Lottie name="success" size={30} loop={false} /> : <Check size={18} weight="bold" />}Requested</span>
+            {owned ? <span className="split"><button className="btn lit" onClick={() => play(me)}><Play size={18} weight="fill" />Play</button><button className="btn lit" onClick={() => play(me, { ask: true })} aria-label="Choose a player" title="Choose a player"><CaretDown size={16} weight="bold" /></button></span>
+              : asked ? <span className="btn done"><Check size={18} weight="bold" />Requested</span>
               : <button className="btn lit" onClick={request} disabled={req === 'busy'}><Sparkle size={18} weight="fill" />{req === 'busy' ? 'Requesting' : 'Get it for me'}</button>}
-            {!rel && <button className="btn glass" onClick={() => setRel(true)}><ListMagnifyingGlass size={18} />Browse releases</button>}
+            {!rel && <button className="btn tile" onClick={() => setRel(true)}><ListMagnifyingGlass size={18} />Browse releases</button>}
+            {d.trailer && <button className="btn tile" onClick={() => { setTape(!tape); box.current.scrollTo({ top: 0, behavior: 'smooth' }); }}><FilmReel size={18} />{tape ? 'Close trailer' : 'Trailer'}</button>}
+            {owned && <button className="btn tile bin" onClick={() => remove(me)}><Trash size={18} />Delete</button>}
           </div>
+          <div className="title-cols">
+            <div>
+              <p className="facts">{d.rating ? <span className="star"><Star size={15} weight="fill" />{d.rating.toFixed(1)}</span> : null}{facts.map((f) => <span key={f}>{f}</span>)}</p>
+              <p className="overview">{d.overview}</p>
+              {one && <p className="soft">On this PC: {[one.quality, one.codec, one.audio, fmtBytes(one.size)].filter(Boolean).join(', ')}</p>}
+            </div>
+            {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
+          </div>
+          {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
+          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.type === 'tv' ? 'tv' : 'movies'} tmdbId={item.id} /></section>}
+          {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>
-      {rel && <div className="detail-rel page-pad" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.type === 'tv' ? 'tv' : 'movies'} /></div>}
     </div>
   );
 }

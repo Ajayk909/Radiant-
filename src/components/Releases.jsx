@@ -3,7 +3,6 @@ import { DownloadSimple, Check } from '@phosphor-icons/react';
 import { api, fmtBytes, parseRelease } from '../api.js';
 import { useApp } from '../App.jsx';
 import Lottie from './Lottie.jsx';
-import { Mark } from './Brand.jsx';
 
 const age = (d) => (d == null ? '' : d < 1 ? 'today' : d < 30 ? `${d} days old` : d < 365 ? `${Math.round(d / 30)} months old` : `${Math.round(d / 365)} years old`);
 const strength = (s) => Math.min(1, Math.log10((s || 0) + 1) / 2.6);
@@ -11,7 +10,7 @@ const RES = ['4K', '1080p', '720p'];
 const Seg = ({ opts, v, set }) => <div className="seg">{opts.map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} aria-pressed={v === k} onClick={() => set(k)}>{l}</button>)}</div>;
 
 // Searches your indexers through Prowlarr and sends the one you choose to qBittorrent.
-export default function Releases({ query, stream }) {
+export default function Releases({ query, stream, tmdbId }) {
   const { say } = useApp();
   const [d, setD] = useState({ key: '', items: [], error: null });
   const [sent, setSent] = useState({}), [res, setRes] = useState('All'), [sort, setSort] = useState('seeders'), [disk, setDisk] = useState(null);
@@ -30,7 +29,7 @@ export default function Releases({ query, stream }) {
   const grab = async (r) => {
     setSent((s) => ({ ...s, [r.guid]: 'busy' }));
     try {
-      await api('/grab', { method: 'POST', body: { downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, stream } });
+      await api('/grab', { method: 'POST', body: { downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, size: r.size, stream, tmdbId } });
       setSent((s) => ({ ...s, [r.guid]: 'done' })); say('ok', `${r.name} is on its way.`);
     } catch (e) { setSent((s) => ({ ...s, [r.guid]: null })); say('err', e.message); }
   };
@@ -47,8 +46,8 @@ export default function Releases({ query, stream }) {
       {list.map((r, i) => {
         const big = disk?.free != null && r.size > disk.free, st = sent[r.guid];
         return (
-          <article className="rel" key={r.guid + i} style={{ '--i': Math.min(i, 14) }}>
-            <span className="rel-seeds" title={`${r.seeders ?? 'Unknown'} people sharing`}><Mark size={46} lit={strength(r.seeders)} /><b>{r.seeders ?? '?'}</b></span>
+          <article className="rel tile" key={r.guid + i} style={{ '--i': Math.min(i, 14) }}>
+            <span className="rel-seeds" title={`${r.seeders ?? 'Unknown'} people sharing`}><span className="sig" aria-hidden="true">{[0.15, 0.4, 0.62, 0.85].map((v) => <i key={v} className={strength(r.seeders) >= v ? 'on' : ''} />)}</span><b>{r.seeders ?? '?'}</b></span>
             <div className="rel-main">
               <h4>{r.name}</h4>
               <div className="rel-tags">{r.tags.map((t) => <span key={t} className={t === 'Cam' ? 'warn' : ''}>{t === 'Cam' ? 'Filmed in a cinema' : t}</span>)}</div>

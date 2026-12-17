@@ -1,23 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 import { X } from '@phosphor-icons/react';
 import { api } from '../api.js';
 import { useApp } from '../App.jsx';
 import Lottie from './Lottie.jsx';
-import { Mark } from './Brand.jsx';
+import { Logo } from './Brand.jsx';
 
 const KEY = 'radiant.later';
 export function UpdateNotice() {
   const { update, startUpdate } = useApp();
   const [gone, setGone] = useState(() => { try { return sessionStorage.getItem(KEY); } catch { return null; } });
-  if (!update?.available || gone === update.latest || location.hash === '#/settings') return null;
+  if (!update?.available || gone === update.latest || location.hash.startsWith('#/settings')) return null;
   const later = () => { setGone(update.latest); try { sessionStorage.setItem(KEY, update.latest); } catch { /* storage off */ } };
   return (
-    <motion.div className="notice glass" initial={{ opacity: 0, y: 40, x: '-50%', scaleX: 0.5 }} animate={{ opacity: 1, y: 0, x: '-50%', scaleX: 1 }} transition={{ type: 'spring', stiffness: 260, damping: 24, delay: 1 }}>
-      <Mark size={34} /><span>Radiant {update.latest} is ready</span>
+    <div className="notice glass">
+      <Logo size={34} /><span>Radiant {update.latest} is ready</span>
       <button className="btn lit small" onClick={startUpdate}>Update</button>
-      <button className="btn bare round small" onClick={later} aria-label="Later"><X size={16} /></button>
-    </motion.div>
+      <button className="btn quiet round small" onClick={later} aria-label="Later"><X size={16} /></button>
+    </div>
   );
 }
 
@@ -46,7 +45,7 @@ export function Updating({ from, onClose }) {
   const [label, v] = STEP[s.phase] || STEP.checking;
   return (
     <div className="updating" role="alertdialog" aria-modal="true" aria-label="Updating Radiant" tabIndex={-1} ref={box}>
-      {err ? <><Mark size={150} mono /><h2>Update not installed</h2><p>{err}</p><button className="btn glass" onClick={onClose}>Close</button></>
+      {err ? <><Logo size={120} /><h2>Update not installed</h2><p>{err}</p><button className="btn tile" onClick={onClose}>Close</button></>
         : <><Lottie name="loader" size={220} /><h2>{label}</h2><p>Radiant reopens by itself. Downloads carry on in the background.</p><div className="updating-bar"><i style={{ transform: `scaleX(${v})` }} /></div></>}
     </div>
   );

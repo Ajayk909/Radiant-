@@ -1,0 +1,63 @@
+# Publishes a finished build with every push to main. Radiant's Update button downloads it
+# (server/updater.js reads releases/latest/download/version.json).
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: 2.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm ci --no-audit --no-fund
+          node scripts/make-icons.js
+          node scripts/make-lottie.js
+          npx vite build
+          npm ci --omit=dev --no-audit --no-fund
+
+      - name: Check that it starts
+        run: |
+          MOCK=1 PORT=3999 DATA_DIR="$RUNNER_TEMP/data" node server/index.js &
+          for i in $(seq 30); do curl -fs http://127.0.0.1:3999/healthz && exit 0; sleep 0.5; done
+          exit 1
+
+      - name: Package
+        run: |
+          mkdir release
+          tar -czf release/radiant.tar.gz package.json server dist node_modules
+          # What's new: the commit subjects since the last release
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          git log --no-merges --format=%s -n 12 ${last:+"$last..HEAD"} > notes.txt
+          sha=$(sha256sum release/radiant.tar.gz | cut -d' ' -f1)
+          jq -n --arg version "$VERSION" --arg sha256 "$sha" --rawfile notes notes.txt \
+            '{version: $version, sha256: $sha256, notes: ($notes | split("\n") | map(select(. != "")))}' > release/version.json
+          cat release/version.json
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" release/radiant.tar.gz release/version.json \
+            --target "$GITHUB_SHA" --title "Radiant $VERSION" --notes-file notes.txt --latest

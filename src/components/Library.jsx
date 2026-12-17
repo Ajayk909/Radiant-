@@ -1,37 +1,51 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api, matchTitle } from '../api.js';
+import { useMemo, useState } from 'react';
+import { MagnifyingGlass } from '@phosphor-icons/react';
+import { fmtBytes, matchTitle } from '../api.js';
 import { useApp } from '../App.jsx';
-import { transition } from '../lib/vt.js';
-import Poster, { LitGrid, SkeletonGrid } from './Poster.jsx';
+import { useData } from '../lib/data.js';
+import Card, { Bones } from './Card.jsx';
+import Albums from './Albums.jsx';
 
-// Your shelf. What you own is lit; what's still on its way is dark and brightens as it downloads.
-export default function Library() {
-  const { torrents, setArt } = useApp();
-  const [kind, setKind] = useState('movies'), [show, setShow] = useState('all'), [d, setD] = useState({ kind: null, items: [], error: null });
-  useEffect(() => {
-    let live = true;
-    api(`/library/${kind}`).then((items) => live && setD({ kind, items, error: null })).catch((e) => live && setD({ kind, items: [], error: e.message }));
-    return () => { live = false; };
-  }, [kind]);
-  useEffect(() => { setArt(d.items.find((x) => x.have)?.poster || null); }, [d.items, setArt]);
+const TABS = [['movies', 'Movies'], ['tv', 'Shows'], ['music', 'Music'], ['audiobooks', 'Audiobooks']];
+const SORT = {
+  added: ['Newest first', (a, b) => new Date(b.added) - new Date(a.added)], title: ['A to Z', (a, b) => a.title.localeCompare(b.title)],
+  size: ['Largest first', (a, b) => b.size - a.size], year: ['Release year', (a, b) => (b.year || 0) - (a.year || 0)],
+};
+function Titles({ kind }) {
+  const { remove } = useApp(), what = kind === 'tv' ? 'show' : 'movie';
+  const { data, error } = useData(`/library/${kind}`), { data: dl } = useData('/downloads', { every: 8000 });
+  const [show, setShow] = useState('all'), [sort, setSort] = useState('added'), [q, setQ] = useState('');
   const rising = useMemo(() => {
     const m = {};
-    for (const t of torrents) { const x = t.progress < 1 && matchTitle(t.name, d.items); if (x) m[x.id] = Math.max(m[x.id] || 0, t.progress); }
+    for (const t of dl || []) { const x = t.progress < 1 && matchTitle(t.name, data || []); if (x) m[x.libId] = Math.max(m[x.libId] || 0, t.progress); }
     return m;
-  }, [torrents, d.items]);
-  const owned = d.items.filter((x) => x.have).length, loading = d.kind !== kind, what = kind === 'tv' ? 'show' : 'movie';
-  const list = d.items.filter((x) => show === 'all' || (show === 'here') === !!x.have);
-  const note = (x) => (x.have ? (kind === 'tv' ? `${x.have} of ${x.total} episodes` : String(x.year || '')) : rising[x.id] != null ? `${Math.round(rising[x.id] * 100)}% here` : 'Wanted');
+  }, [dl, data]);
+  if (error && !data) return <div className="note">{error}</div>;
+  if (!data) return <div className="grid"><Bones n={12} /></div>;
+  if (!data.length) return <div className="empty"><h3>No {what}s yet</h3><p>Ask for a {what} and it will appear here when it arrives.</p><a className="btn lit" href={`#/s/${kind}`}>Find a {what}</a></div>;
+  const here = data.filter((x) => x.have).length, total = data.reduce((a, x) => a + x.size, 0), word = q.trim().toLowerCase();
+  const list = data.filter((x) => (show === 'all' || (show === 'here') === !!x.have) && x.title.toLowerCase().includes(word)).sort(SORT[sort][1]);
+  const note = (x) => (x.have ? [kind === 'tv' ? `${x.have} of ${x.total} episodes` : x.year, fmtBytes(x.size)].filter(Boolean).join(', ') : rising[x.libId] != null ? `${Math.round(rising[x.libId] * 100)}% here` : 'Wanted');
   return (
-    <div className="page page-pad">
-      <header className="lib-head">
-        <h1>Library</h1>
-        <div className="seg">{[['movies', 'Movies'], ['tv', 'Shows']].map(([k, l]) => <button key={k} className={kind === k ? 'on' : ''} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}</div>
-        {!loading && d.items.length > 0 && <div className="seg">{[['all', `All ${d.items.length}`], ['here', `Ready ${owned}`], ['wanted', `Wanted ${d.items.length - owned}`]].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => transition('fade', () => setShow(k))}>{l}</button>)}</div>}
-      </header>
-      {loading ? <SkeletonGrid /> : d.error ? <div className="note">{d.error}</div>
-        : !list.length ? <div className="empty"><h3>{d.items.length ? 'Nothing in this group' : 'An empty shelf'}</h3><p>{d.items.length ? 'Choose another group above.' : `Ask for a ${what} and it will appear here.`}</p>{!d.items.length && <a className="btn lit" href={`#/s/${kind}`}>Find a {what}</a>}</div>
-        : <LitGrid className="grid shelf">{list.map((x, i) => <Poster key={x.id} i={i} item={{ ...x, status: x.have ? 5 : null }} unlit={!x.have} lit={rising[x.id] || 0} note={note(x)} />)}</LitGrid>}
+    <>
+      <div className="bar-row">
+        <div className="seg">{[['all', `All ${data.length}`], ['here', `Ready ${here}`], ['wanted', `Wanted ${data.length - here}`]].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{l}</button>)}</div>
+        <label className="pick">Sort<select value={sort} onChange={(e) => setSort(e.target.value)}>{Object.entries(SORT).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <label className="search"><MagnifyingGlass size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${what}s`} aria-label={`Filter ${what}s`} /></label>
+        <span className="soft">{fmtBytes(total)} in all</span>
+      </div>
+      {list.length ? <div className="grid">{list.map((x) => <Card key={x.libId} item={x} owned={!!x.have} dim={!x.have} note={note(x)} progress={rising[x.libId]} onDelete={x.id ? remove : undefined} />)}</div>
+        : <div className="empty"><h3>Nothing matches</h3><p>Try another group or a shorter word.</p></div>}
+    </>
+  );
+}
+export default function Library({ tab }) {
+  const kind = TABS.some(([k]) => k === tab) ? tab : 'movies', audio = kind === 'music' ? 'music' : 'audiobooks';
+  return (
+    <div className="page">
+      <header className="page-head"><h1>My library</h1><nav className="seg" aria-label="Library">{TABS.map(([k, l]) => <a key={k} href={`#/library/${k}`} className={k === kind ? 'on' : ''} aria-current={k === kind ? 'page' : undefined}>{l}</a>)}</nav></header>
+      {kind === 'movies' || kind === 'tv' ? <Titles key={kind} kind={kind} />
+        : <Albums key={kind} kind={kind} empty={<div className="empty"><h3>No {audio} yet</h3><p>Anything you download under {kind === 'music' ? 'Music' : 'Audiobooks'} shows up here, ready to play.</p><a className="btn lit" href={`#/s/${kind}`}>Find some</a></div>} />}
     </div>
   );
 }

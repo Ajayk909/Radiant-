@@ -1,4 +1,7 @@
 // Sample data for previewing Radiant without a live stack (MOCK=1).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 const palettes = [
   ['#1d2b64', '#f8cdda'], ['#0f2027', '#2c5364'], ['#42275a', '#734b6d'], ['#141e30', '#243b55'],
   ['#3a1c71', '#ffaf7b'], ['#232526', '#414345'], ['#16222a', '#3a6073'], ['#4b134f', '#c94b4b'],
@@ -37,13 +40,45 @@ export const releases = (q, stream) => {
     seeders: 900 - i * 93, leechers: 40 + i * 7, age: i * 3, protocol: 'torrent', magnetUrl: 'magnet:?xt=urn:btih:' + 'a'.repeat(40),
   }));
 };
+const gone = new Set();
 export const downloads = () => [
   { hash: 'a'.repeat(40), name: 'Silent.Orbit.2023.1080p.WEB-DL', progress: 0.72, state: 'downloading', size: 4.2e9, dlspeed: 6.1e6, upspeed: 2.1e5, eta: 190, category: 'radarr' },
   { hash: 'b'.repeat(40), name: 'Satellite.S01.1080p.WEB-DL', progress: 0.31, state: 'downloading', size: 11.8e9, dlspeed: 3.4e6, upspeed: 1.1e5, eta: 2400, category: 'sonarr' },
   { hash: 'c'.repeat(40), name: 'Neon.Tide.2021.2160p.HDR', progress: 0.12, state: 'stoppedDL', size: 18.5e9, dlspeed: 0, upspeed: 0, eta: 8640000, category: 'radarr' },
   { hash: 'd'.repeat(40), name: 'Golden.Hour.Soundtrack.FLAC', progress: 1, state: 'uploading', size: 0.9e9, dlspeed: 0, upspeed: 4.5e5, eta: 8640000, category: 'music' },
-];
-export const library = (kind) => (kind === 'tv' ? SHOWS : MOVIES).slice(0, 8).map((t, i) => ({ id: i, title: t, year: 2015 + i, poster: art(t, i + 3), have: i % 3 ? 1 : 0, total: 1 }));
+  { hash: 'e'.repeat(40), name: 'The.Last.Lantern.2017.1080p.BluRay.x265', progress: 1, state: 'stalledUP', size: 6.4e9, dlspeed: 0, upspeed: 0, eta: 8640000, category: 'radarr' },
+].filter((t) => !gone.has(t.hash));
+export const library = (kind) => (kind === 'tv' ? SHOWS : MOVIES).slice(0, 9).map((t, i) => ({ id: 1000 + i, libId: i, type: kind === 'tv' ? 'tv' : 'movie', title: t, year: 2015 + i, poster: art(t, i), backdrop: art(t, i, 1280, 720), have: i % 4 ? 1 : 0, total: 1, size: i % 4 ? (2 + i * 1.3) * 1e9 : 0, added: new Date(Date.now() - i * 864e5).toISOString(), quality: i % 2 ? 'Bluray-2160p' : 'WEBDL-1080p', runtime: 104 + i * 3 }));
+export const trending = () => discover('movies').slice(0, 6).flatMap((m, i) => [m, discover('tv')[i]]);
+export const files = (q) => (q.type === 'tv'
+  ? Array.from({ length: 9 }, (_, i) => ({ file: `media/tv/e${i}.mkv`, size: 1.4e9, season: i < 5 ? 1 : 2, label: `S0${i < 5 ? 1 : 2}E0${(i % 5) + 1} ${['Arrival', 'Low water', 'The signal', 'Night bus', 'Home'][i % 5]}`, quality: 'WEBDL-1080p' }))
+  : [{ file: 'media/movies/demo.mkv', size: 6.4e9, label: 'Demo', quality: 'Bluray-2160p', codec: 'x265', audio: 'AAC 5.1', subtitles: 'eng/fre' }]);
+export const plan = (q) => ({ title: q.hash ? 'Silent Orbit' : 'The Last Lantern', bytes: 6.4e9, items: ['The movie file in your library (demo.mkv)', 'The download in qBittorrent (Demo.2021.2160p)'] });
+export const remove = (b) => { if (b.hash) gone.add(b.hash); return plan(b); };
+export const storage = () => ({ total: 200e9, free: 70e9, movies: 42e9, shows: 18e9, audio: 3.1e9 });
+let lim = { down: 0, up: 2097152, active: 3, seed: true };
+let big = true;
+export const remux = (on) => { if (on !== undefined) big = on; return { allowed: big }; };
+export const limits = (b) => { if (b) lim = { ...lim, ...b }; return lim; };
+export const shelf = (kind) => [['Night Drive', 'Coastal Lines', 5], ['Paper Moons', 'Ada Verne', 4], ['Slow Weather', 'The Harbour Trio', 6]].map(([title, artist, n], a) => ({
+  id: `${kind}${a}`, kind, title, artist, year: 2019 + a, cover: art(title, a * 2 + 6, 500, 500), added: Date.now() - a * 1e8,
+  tracks: Array.from({ length: n }, (_, i) => ({ file: `torrents/${kind}/${a}/${i}.wav`, title: ['Open road', 'Glass', 'Afterglow', 'Tides', 'Low sun', 'Homeward'][i], artist, duration: 24, size: 4e6 })),
+}));
+// A short made-up track with a steady beat (120 a minute), to try the player with.
+export async function stream(req, res) {
+  const file = path.join(os.tmpdir(), 'radiant-demo.wav');
+  if (!fs.existsSync(file)) {
+    const rate = 22050, n = rate * 24, d = Buffer.alloc(44 + n * 2), tau = Math.PI * 2, notes = [220, 261.6, 329.6, 392];
+    d.write('RIFF', 0); d.writeUInt32LE(36 + n * 2, 4); d.write('WAVEfmt ', 8); d.writeUInt32LE(16, 16); d.writeUInt16LE(1, 20); d.writeUInt16LE(1, 22); d.writeUInt32LE(rate, 24); d.writeUInt32LE(rate * 2, 28); d.writeUInt16LE(2, 32); d.writeUInt16LE(16, 34); d.write('data', 36); d.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) {
+      const t = i / rate, b = t % 0.5, e = t % 0.25, f = notes[Math.floor(t * 4) % 4];
+      const v = 0.6 * Math.sin(tau * (48 * b + 6 * (1 - Math.exp(-b * 26)))) * Math.exp(-b * 9) + 0.16 * Math.sin(tau * f * t) * Math.exp(-e * 8) + 0.05 * (Math.random() * 2 - 1) * Math.exp(-((t + 0.25) % 0.5) * 40);
+      d.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 30000), 44 + i * 2);
+    }
+    fs.writeFileSync(file, d);
+  }
+  res.sendFile(file);
+}
 export const services = (list) => list.map((s, i) => ({ id: s.id, name: s.name, role: s.role, port: s.port, path: s.path, up: i !== 7, ms: 8 + i * 5 }));
 
 export const disk = () => ({ free: 26.4e9, pending: 31.5e9 });

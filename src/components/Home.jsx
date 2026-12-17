@@ -1,80 +1,99 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { DownloadSimple, FilmReel, Heart, Info, Lightning, Moon, PencilLine, Planet, Play, Smiley, Sparkle } from '@phosphor-icons/react';
+import { fmtBytes, fmtEta, matchTitle, parseRelease, tmdb } from '../api.js';
 import { STREAMS } from '../data.js';
-import { api, fmtBytes, fmtEta, parseRelease, tmdb } from '../api.js';
 import { useApp } from '../App.jsx';
-import { STREAM_ICON } from './Dock.jsx';
-import LightField from './LightField.jsx';
-import Poster from './Poster.jsx';
-import Beam from './Beam.jsx';
-import { stateOf } from './Downloads.jsx';
+import { useData } from '../lib/data.js';
+import { useRecent } from '../lib/play.js';
+import { playAlbum } from '../lib/audio.js';
+import { isStill, usePrefs } from '../lib/prefs.js';
+import Row, { Shelf } from './Row.jsx';
+import Card from './Card.jsx';
+import { STREAM_ICON } from './Nav.jsx';
+import { AlbumCard } from './Albums.jsx';
 
-const greet = () => { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+const MOOD_ICON = { feelgood: Smiley, adrenaline: Lightning, mind: Planet, heart: Heart, dark: Moon, animated: PencilLine, true: FilmReel };
+const mood = (s, id) => `/discover/${s}?page=1&genre=${encodeURIComponent(STREAMS.find((x) => x.id === s).moods.find((x) => x.id === id).genre)}`;
+export const HOME_ROWS = [['recent', 'Jump back in'], ['ready', 'Ready to watch'], ['arriving', 'Arriving now'], ['top', 'Top 10 movies right now'], ['moods', 'What are you in the mood for?'], ['shows', 'Popular shows'], ['music', 'Your music'], ['genres', 'Shelves by genre']];
+const NAME = Object.fromEntries(HOME_ROWS);
 
-// Five slits of light. The one you reach for opens.
-function Slit({ s, open, onOpen, art }) {
-  const Icon = STREAM_ICON[s.id];
-  const [n, setN] = useState(0);
+// The big picture at the top: a few trending titles, taking turns.
+function Billboard({ items }) {
+  const { open, play } = useApp();
+  const [n, setN] = useState(0), [hold, setHold] = useState(false), art = useRef(null);
   useEffect(() => {
-    if (!open || art.length < 2) return undefined;
-    const t = setInterval(() => setN((x) => (x + 1) % art.length), 6500);
+    if (hold || items.length < 2 || isStill()) return undefined;
+    const t = setInterval(() => !document.hidden && !document.body.classList.contains('locked') && setN((x) => (x + 1) % items.length), 9000);
     return () => clearInterval(t);
-  }, [open, art.length]);
-  const cur = art[n];
-  const tap = (e) => { if (!open && matchMedia('(hover: none)').matches) { e.preventDefault(); onOpen(); } };
+  }, [hold, items.length, n]);
+  useEffect(() => { const x = items[(n + 1) % items.length]; if (x) new Image().src = tmdb(x.backdrop, 'w1280'); }, [n, items]);
+  const x = items[n % items.length];
+  if (!x) return <section className="hero bone" aria-label="Loading" />;
+  const have = x.status === 5 || x.status === 4, more = () => open(x, art.current);
   return (
-    <section className={`slit ${open ? 'open' : ''}`} onPointerEnter={(e) => e.pointerType === 'mouse' && onOpen()} onFocus={(e) => e.target.matches(':focus-visible') && onOpen()}>
-      <div className="slit-art">
-        {s.kind === 'indexer' ? <LightField kind={s.id} active={open} />
-          : art.map((a, i) => <div key={a.id} className={`still ${i === n ? 'on' : ''}`} style={{ backgroundImage: `url("${tmdb(a.backdrop, 'w1280')}")` }} />)}
+    <section className="hero" aria-label="Trending" onPointerEnter={() => setHold(true)} onPointerLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
+      <div className="hero-art" key={x.id} ref={art} style={{ backgroundImage: `url("${tmdb(x.backdrop, 'w1280')}")` }} />
+      <div className="hero-copy" key={`c${x.id}`}>
+        <p className="kicker">Trending {x.type === 'tv' ? 'show' : 'movie'}{x.year && <span>{x.year}</span>}{x.rating ? <span>{x.rating.toFixed(1)} out of 10</span> : null}</p>
+        <h1>{x.title}</h1>
+        <p className="say">{x.overview}</p>
+        <div className="actions">
+          {have ? <button className="btn white" onClick={() => play(x)}><Play size={20} weight="fill" />Play</button> : <button className="btn white" onClick={more}><Sparkle size={19} weight="fill" />Get it</button>}
+          <button className="btn frost" onClick={more}><Info size={20} />More info</button>
+        </div>
       </div>
-      <a className="slit-link" href={`#/s/${s.id}`} aria-label={`${s.name}. ${s.tagline}`} onClick={tap} />
-      <div className="slit-label"><Icon size={24} weight={open ? 'fill' : 'regular'} /><h2>{s.name}</h2></div>
-      <div className="slit-more" aria-hidden={!open}>
-        <p>{s.tagline}{cur && <span> On screen: {cur.title}</span>}</p>
-        <div className="slit-moods">{s.moods.slice(0, 4).map((m) => <a key={m.id} href={`#/s/${s.id}/${m.id}`} tabIndex={open ? 0 : -1} className="pill">{m.name}</a>)}</div>
+      <div className="hero-pick" role="group" aria-label="Choose a title">
+        {items.map((y, i) => <button key={`${y.type}${y.id}`} className={i === n % items.length ? 'on' : ''} onClick={() => setN(i)} aria-label={y.title} aria-pressed={i === n % items.length}><img src={tmdb(y.backdrop, 'w300')} alt="" draggable="false" /></button>)}
       </div>
     </section>
   );
 }
 
+function Arriving({ t, mine }) {
+  const p = parseRelease(t.name), m = matchTitle(t.name, mine);
+  return (
+    <a className="arrive tile" href="#/downloads">
+      {m?.poster ? <img src={tmdb(m.poster, 'w185')} alt="" /> : <span className="noart"><DownloadSimple size={20} /></span>}
+      <span><b>{m?.title || p.name}</b><small>{t.dlspeed ? `${fmtBytes(t.dlspeed)}/s, ${fmtEta(t.eta)} left` : 'Waiting'}</small><span className="line"><i style={{ transform: `scaleX(${t.progress})` }} /></span></span>
+      <em>{Math.round(t.progress * 100)}%</em>
+    </a>
+  );
+}
+
 export default function Home() {
-  const { open, setArt, torrents } = useApp();
-  const [on, setOn] = useState('movies');
-  const [d, setD] = useState({ movies: [], tv: [], err: null });
-  const reel = useRef(null);
-  useEffect(() => {
-    let live = true;
-    Promise.allSettled([api('/discover/movies'), api('/discover/tv')]).then(([m, t]) => live && setD({ movies: m.value || [], tv: t.value || [], err: m.reason?.message || t.reason?.message || null }));
-    return () => { live = false; };
-  }, []);
-  const art = { movies: d.movies.filter((x) => x.backdrop).slice(0, 5), tv: d.tv.filter((x) => x.backdrop).slice(0, 5) };
-  useEffect(() => { setArt((on === 'tv' ? art.tv : art.movies)[0]?.backdrop || null); }, [on, d]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mix = d.movies.slice(0, 10).flatMap((m, i) => [m, d.tv[i]]).filter(Boolean);
-  useEffect(() => { const r = reel.current; if (r && mix.length) r.scrollLeft = (r.scrollWidth - r.clientWidth) * 0.22; }, [mix.length]);
-  const active = torrents.filter((t) => stateOf(t) === 'Downloading').slice(0, 3);
+  const { hidden } = usePrefs(), recent = useRecent();
+  const trend = useData('/trending', { maxAge: 5 * 60 * 1000 }), lib = useData('/library/movies'), tv = useData('/library/tv');
+  const dl = useData('/downloads', { every: 6000 }), music = useData('/audio/music', { maxAge: 60000 });
+  const top = useMemo(() => (trend.data || []).slice(0, 6), [trend.data]);
+  const mine = useMemo(() => [...(lib.data || []), ...(tv.data || [])], [lib.data, tv.data]);
+  const ready = useMemo(() => mine.filter((x) => x.have).sort((a, b) => new Date(b.added) - new Date(a.added)), [mine]);
+  const coming = (dl.data || []).filter((t) => t.progress < 1 && !/error|missing/i.test(t.state));
+  const on = (k) => !hidden.includes(k);
   return (
     <div className="home">
-      <h1 className="greet">{greet()}. <em>What&rsquo;s the mood?</em></h1>
-      <div className="slits">{STREAMS.map((s) => <Slit key={s.id} s={s} open={on === s.id} onOpen={() => setOn(s.id)} art={art[s.id] || []} />)}</div>
-      {d.err && !mix.length && <div className="note">{d.err}</div>}
-      {mix.length > 0 && (
-        <section className="now">
-          <h2 className="page-pad">Popular right now</h2>
-          <div className="reel" ref={reel}>{mix.map((x, i) => <div className="reel-cell" key={`${x.type}-${x.id}`}><Poster item={x} i={i} onOpen={open} /></div>)}</div>
+      {trend.error && !trend.data ? <div className="page"><div className="note">{trend.error}</div></div> : <Billboard items={top} />}
+      <nav className="streams" aria-label="Browse">{STREAMS.map((s) => { const I = STREAM_ICON[s.id]; return <a key={s.id} href={`#/s/${s.id}`}><I size={22} weight="duotone" /><span>{s.name}</span></a>; })}</nav>
+      {on('recent') && recent.length > 0 && <Shelf title={NAME.recent}>{recent.map((x) => <Card key={`${x.type}${x.id}`} item={x} shape="wide" owned={mine.some((m) => m.have && m.id === x.id && m.type === x.type)} />)}</Shelf>}
+      {on('ready') && ready.length > 0 && <Shelf title={NAME.ready} href="#/library">{ready.slice(0, 20).map((x) => <Card key={`${x.type}${x.id}`} item={x} shape="wide" owned />)}</Shelf>}
+      {on('arriving') && coming.length > 0 && <Shelf title={NAME.arriving} href="#/downloads">{coming.slice(0, 10).map((t) => <Arriving key={t.hash} t={t} mine={mine} />)}</Shelf>}
+      {on('top') && <Row title={NAME.top} path="/discover/movies" href="#/s/movies" ranked />}
+      {on('moods') && (
+        <section className="shelf moods">
+          <h2>{NAME.moods}</h2>
+          <div className="mood-grid">{STREAMS[0].moods.slice(1).map((m) => { const I = MOOD_ICON[m.id]; return <a key={m.id} href={`#/s/movies/${m.id}`} className="mood"><b>{m.name}</b><small>{m.note}</small><I size={78} weight="duotone" aria-hidden="true" /></a>; })}</div>
         </section>
       )}
-      {active.length > 0 && (
-        <section className="arriving page-pad">
-          <h2>Arriving</h2>
-          <div className="arriving-list">{active.map((t) => (
-            <a href="#/downloads" key={t.hash} className="arrive">
-              <span>{parseRelease(t.name).name}</span><Beam value={t.progress} live />
-              <small>{Math.round(t.progress * 100)}% at {fmtBytes(t.dlspeed)}/s, {fmtEta(t.eta)} left</small>
-            </a>
-          ))}</div>
-          <a href="#/downloads" className="text-link">All downloads <ArrowRight size={16} /></a>
-        </section>
+      {on('shows') && <Row title={NAME.shows} path="/discover/tv" href="#/s/tv" />}
+      {on('music') && music.data?.length > 0 && <Shelf title={NAME.music} href="#/s/music">{music.data.slice(0, 14).map((a) => <AlbumCard key={a.id} a={a} onPlay={() => playAlbum(a)} />)}</Shelf>}
+      {on('genres') && (
+        <>
+          <Row title="Light and easy" path={mood('movies', 'feelgood')} href="#/s/movies/feelgood" shape="wide" />
+          <Row title="Fast and loud" path={mood('movies', 'adrenaline')} href="#/s/movies/adrenaline" />
+          <Row title="Crime and mystery shows" path={mood('tv', 'dark')} href="#/s/tv/dark" shape="wide" />
+          <Row title="Big ideas, big twists" path={mood('movies', 'mind')} href="#/s/movies/mind" />
+          <Row title="Drawn worlds" path={mood('tv', 'animated')} href="#/s/tv/animated" />
+          <Row title="Real people, real events" path={mood('movies', 'true')} href="#/s/movies/true" shape="wide" />
+        </>
       )}
     </div>
   );

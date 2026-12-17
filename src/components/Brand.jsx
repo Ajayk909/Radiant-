@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { BLADES, bladePath } from '../lib/mark.js';
 // The mark. `lit` (0 to 1) lights the blades from left to right, so it can double as a gauge.
 export function Mark({ size = 40, mono = false, lit = 1, className = '', title }) {
@@ -10,8 +9,5 @@ export function Mark({ size = 40, mono = false, lit = 1, className = '', title }
     </svg>
   );
 }
-// Your own picture (public/icon.gif) used as the avatar; the mark stands in if it's missing.
-export function Avatar({ size = 76 }) {
-  const [ok, setOk] = useState(true);
-  return <div className="avatar" style={{ width: size, height: size }}>{ok ? <img src="/icon.gif" alt="" onError={() => setOk(false)} draggable="false" /> : <Mark size={size * 0.7} />}</div>;
-}
+// The app's logo: the smile.
+export const Logo = ({ size = 40, title = '' }) => <img className="logo" src="/logo.webp" width={size} height={size} alt={title} draggable="false" />;

@@ -5,6 +5,12 @@ services:
     image: radiant:latest
     container_name: radiant
     env_file: ./radiant/radiant.env
+    volumes:
+      - radiant_data:/data   # updates installed from inside the app
+      - D:/data:/media:ro    # plays your files; Radiant can only read here
     ports:
       - 3000:3000
     restart: unless-stopped
+
+volumes:
+  radiant_data:

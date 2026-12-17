@@ -2,11 +2,15 @@
 // API keys stay here on the server; the browser never sees them.
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as mock from './mock.js';
 import * as updater from './updater.js';
+import * as media from './media.js';
+import titles from './titles.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = (k, d = '') => (process.env[k] ?? d).trim();
@@ -94,6 +98,8 @@ async function qbitLogin() {
 
 // ---- app ----
 const app = express();
+app.disable('x-powered-by');
+app.use(compression({ filter: (req, res) => !req.path.startsWith('/api/stream') && compression.filter(req, res) }));
 app.use(express.json());
 app.use(cookieParser());
 
@@ -148,11 +154,33 @@ const tmdbItem = (r) => ({
   backdrop: r.backdropPath ? `https://image.tmdb.org/t/p/w1280${r.backdropPath}` : null,
   overview: r.overview, rating: r.voteAverage, status: r.mediaInfo?.status ?? null,
 });
+// Discovery lists barely change, so they're kept for ten minutes. Anything that changes a title's status clears them.
+const kept = new Map();
+async function keep(key, get) {
+  const had = kept.get(key);
+  if (had && Date.now() - had.at < 10 * 60 * 1000) return had.value;
+  const value = await get();
+  if (kept.size > 300) kept.clear();
+  kept.set(key, { at: Date.now(), value });
+  return value;
+}
+const forgetLists = () => kept.clear();
+app.get('/api/trending', wrap(async () => {
+  if (MOCK) return mock.trending();
+  return keep('trending', async () => (await call('seerr', '/api/v1/discover/trending')).results.filter((r) => r.mediaType !== 'person').map(tmdbItem).filter((x) => x.poster && x.backdrop));
+}));
+app.get('/api/similar/:type/:id', wrap(async (req) => {
+  const type = req.params.type === 'tv' ? 'tv' : 'movie', id = Number(req.params.id);
+  if (MOCK) return mock.discover(type === 'tv' ? 'tv' : 'movies').slice(3, 12);
+  return keep(`similar:${type}:${id}`, async () => (await call('seerr', `/api/v1/${type}/${id}/recommendations`)).results.map((r) => tmdbItem({ mediaType: type, ...r })).filter((x) => x.poster));
+}));
 app.get('/api/discover/:type', wrap(async (req) => {
   const type = req.params.type === 'tv' ? 'tv' : 'movies';
   if (MOCK) return Number(req.query.page || 1) > 1 ? [] : mock.discover(type, req.query.genre);
-  const d = await call('seerr', `/api/v1/discover/${type}`, { query: { page: req.query.page || 1, genre: req.query.genre, sortBy: 'popularity.desc' } });
-  return d.results.map(tmdbItem).filter((x) => x.poster);
+  return keep(`${type}:${req.query.genre || ''}:${req.query.page || 1}`, async () => {
+    const d = await call('seerr', `/api/v1/discover/${type}`, { query: { page: req.query.page || 1, genre: req.query.genre, sortBy: 'popularity.desc' } });
+    return d.results.map(tmdbItem).filter((x) => x.poster);
+  });
 }));
 app.get('/api/search', wrap(async (req) => {
   if (MOCK) return mock.discover('movies').filter((x) => x.title.toLowerCase().includes(String(req.query.q || '').toLowerCase()));
@@ -170,6 +198,8 @@ app.get('/api/details/:type/:id', wrap(async (req) => {
     genres: (d.genres || []).map((g) => g.name),
     tagline: d.tagline || '',
     seasons: d.numberOfSeasons || null,
+    cast: (d.credits?.cast || []).slice(0, 8).map((c) => ({ name: c.name, as: c.character, photo: c.profilePath ? `https://image.tmdb.org/t/p/w185${c.profilePath}` : null })),
+    trailer: (d.relatedVideos || []).filter((v) => v.site === 'YouTube' && /^[\w-]{11}$/.test(v.key)).sort((a, b) => (b.type === 'Trailer') - (a.type === 'Trailer')).find((v) => /Trailer|Teaser/.test(v.type))?.key || null,
   };
 }));
 app.post('/api/request', wrap(async (req) => {
@@ -178,6 +208,7 @@ app.post('/api/request', wrap(async (req) => {
   const body = { mediaType: type === 'tv' ? 'tv' : 'movie', mediaId: Number(id) };
   if (body.mediaType === 'tv') body.seasons = 'all';
   await call('seerr', '/api/v1/request', { method: 'POST', body });
+  forgetLists();
   return { ok: true };
 }));
 
@@ -202,12 +233,49 @@ app.get('/api/releases', wrap(async (req) => {
   })).filter((r) => r.protocol === 'torrent').sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 60);
 }));
 
+// Radarr and Sonarr only import downloads of titles they know. Before a hand-picked release is sent,
+// make sure the title is there. It is added unmonitored, so nothing else is downloaded for it.
+async function ensureTracked(type, tmdbId) {
+  const id = Number(tmdbId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  const svc = type === 'tv' ? 'sonarr' : 'radarr';
+  // Same quality profile and folder as requests made through Seerr
+  const place = async () => {
+    const all = await call('seerr', `/api/v1/settings/${svc}`);
+    const s = all.find((x) => x.isDefault && !x.is4k) || all[0];
+    if (!s) throw new HttpError(503, `Seerr has no ${svc} server set up.`);
+    return { qualityProfileId: s.activeProfileId, rootFolderPath: s.activeDirectory };
+  };
+  if (type === 'tv') {
+    const tvdbId = (await call('seerr', `/api/v1/tv/${id}`)).externalIds?.tvdbId;
+    if (!tvdbId) throw new HttpError(404, "Sonarr can't identify this show, so it couldn't be filed in your library.");
+    if ((await call('sonarr', '/api/v3/series', { query: { tvdbId } })).length) return;
+    const [show] = await call('sonarr', '/api/v3/series/lookup', { query: { term: `tvdb:${tvdbId}` } });
+    if (!show) throw new HttpError(404, "Sonarr can't find this show.");
+    await call('sonarr', '/api/v3/series', { method: 'POST', body: { ...show, ...(await place()), monitored: false, seasonFolder: true, addOptions: { monitor: 'none', searchForMissingEpisodes: false, searchForCutoffUnmetEpisodes: false } } });
+  } else {
+    if ((await call('radarr', '/api/v3/movie', { query: { tmdbId: id } })).length) return;
+    const movie = await call('radarr', '/api/v3/movie/lookup/tmdb', { query: { tmdbId: id } });
+    await call('radarr', '/api/v3/movie', { method: 'POST', body: { ...movie, ...(await place()), monitored: false, minimumAvailability: 'released', addOptions: { monitor: 'none', searchForMovie: false } } });
+  }
+}
+
+// A download reserves its full size as soon as it starts, so one that can't fit fills the whole drive.
+const gb = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+async function ensureRoom(bytes) {
+  const free = (await qbit('/api/v2/sync/maindata?rid=0')).server_state?.free_space_on_disk;
+  if (bytes > 0 && free != null && bytes > free) throw new HttpError(507, `Not enough room: this needs ${gb(bytes)} and ${gb(free)} is free.`);
+}
+
 // Send a release to qBittorrent
 const QCATS = { movies: 'radarr', tv: 'sonarr', music: 'music', audiobooks: 'audiobooks', books: 'books' };
 app.post('/api/grab', wrap(async (req) => {
-  const { downloadUrl, magnetUrl, stream } = req.body || {};
+  const { downloadUrl, magnetUrl, stream, size, tmdbId } = req.body || {};
   if (MOCK) return { ok: true };
+  await ensureRoom(Number(size));
+  if (stream === 'movies' || stream === 'tv') await ensureTracked(stream === 'tv' ? 'tv' : 'movie', tmdbId);
   const category = QCATS[stream] || 'radiant';
+  forgetLists();
   if (magnetUrl?.startsWith('magnet:')) { await qbit('/api/v2/torrents/add', { method: 'POST', form: { urls: magnetUrl, category } }); return { ok: true }; }
   const link = downloadUrl || magnetUrl;
   if (!link) throw new HttpError(400, 'This release has no download link.');
@@ -233,7 +301,7 @@ app.post('/api/grab', wrap(async (req) => {
 app.get('/api/downloads', wrap(async () => {
   if (MOCK) return mock.downloads();
   const t = await qbit('/api/v2/torrents/info?sort=added_on&reverse=true');
-  return t.map((x) => ({ hash: x.hash, name: x.name, progress: x.progress, state: x.state, size: x.size, dlspeed: x.dlspeed, upspeed: x.upspeed, eta: x.eta, category: x.category }));
+  return t.map((x) => ({ hash: x.hash, name: x.name, progress: x.progress, state: x.state, size: x.size, dlspeed: x.dlspeed, upspeed: x.upspeed, eta: x.eta, category: x.category, seeds: x.num_seeds, added: x.added_on }));
 }));
 // Free space where downloads land, and how much is still to come
 app.get('/api/disk', wrap(async () => {
@@ -241,12 +309,92 @@ app.get('/api/disk', wrap(async () => {
   const [m, t] = await Promise.all([qbit('/api/v2/sync/maindata?rid=0'), qbit('/api/v2/torrents/info')]);
   return { free: m.server_state?.free_space_on_disk ?? null, pending: t.reduce((a, x) => a + (x.amount_left || 0), 0) };
 }));
+const lib = titles({ call, qbit });
+const which = (q) => {
+  if (q.hash) { if (!/^[a-f0-9]{40}$/i.test(q.hash)) throw new HttpError(400, 'Bad id.'); return { hash: q.hash }; }
+  const tmdbId = Number(q.id);
+  if (!['movie', 'tv'].includes(q.type) || !Number.isInteger(tmdbId) || tmdbId <= 0) throw new HttpError(400, 'Bad id.');
+  return { type: q.type, tmdbId };
+};
+// Playing: which files a title or a finished download has, and the files themselves
+app.get('/api/files', wrap(async (req) => (MOCK ? mock.files(req.query) : lib.filesFor(which(req.query)))));
+app.get('/api/stream', (req, res) => { (MOCK ? mock.stream(req, res) : media.stream(req, res)).catch((e) => res.status(e.status || 500).json({ error: e.message })); });
+app.get('/api/audio/:kind(music|audiobooks)', wrap(async (req) => (MOCK ? mock.shelf(req.params.kind) : media.shelf(req.params.kind))));
+app.get('/api/audio/cover', (req, res) => { media.cover(req, res).catch((e) => res.status(e.status || 500).end()); });
+
+// Deleting: look first, then delete for good
+app.get('/api/remove', wrap(async (req) => (MOCK ? mock.plan(req.query) : lib.plan(which(req.query)))));
+app.post('/api/remove', wrap(async (req) => { if (MOCK) return mock.remove(req.body || {}); const done = await lib.remove(which(req.body || {})); forgetLists(); return done; }));
+
+// Storage, and the download settings people actually change
+app.get('/api/storage', wrap(async () => {
+  if (MOCK) return mock.storage();
+  const [d, movies, shows, music, books] = await Promise.all([media.drive(), call('radarr', '/api/v3/movie').catch(() => []), call('sonarr', '/api/v3/series').catch(() => []),
+    media.sizeOf('torrents/music'), media.sizeOf('torrents/audiobooks')]);
+  const sum = (xs, f) => xs.reduce((a, x) => a + (f(x) || 0), 0);
+  return { ...d, movies: sum(movies, (m) => m.sizeOnDisk), shows: sum(shows, (s) => s.statistics?.sizeOnDisk), audio: music + books };
+}));
+const LIMITS = { down: 'dl_limit', up: 'up_limit', active: 'max_active_downloads' };
+const limits = async () => {
+  const p = await qbit('/api/v2/app/preferences');
+  return { down: p.dl_limit, up: p.up_limit, active: p.max_active_downloads, seed: !p.max_ratio_enabled };
+};
+app.get('/api/limits', wrap(async () => (MOCK ? mock.limits() : limits())));
+app.post('/api/limits', wrap(async (req) => {
+  if (MOCK) return mock.limits(req.body);
+  const b = req.body || {}, set = {};
+  for (const [k, name] of Object.entries(LIMITS)) if (k in b) { const n = Number(b[k]); if (!Number.isInteger(n) || n < 0 || n > 1e10) throw new HttpError(400, 'That limit is not valid.'); set[name] = n; }
+  if ('active' in b) { set.queueing_enabled = true; set.max_active_torrents = Math.max(5, set.max_active_downloads + 5); }
+  if ('seed' in b) { set.max_ratio_enabled = !b.seed; if (!b.seed) { set.max_ratio = 1; set.max_ratio_act = 0; } }
+  await qbit('/api/v2/app/setPreferences', { method: 'POST', form: { json: JSON.stringify(set) } });
+  return limits();
+}));
+// "Remux" releases are whole Blu-rays, 30 to 80 GB each. This turns them off in Radarr's and Sonarr's profiles.
+const REMUX = /remux/i;
+const remux = async () => {
+  const ps = (await Promise.all(['radarr', 'sonarr'].map((s) => call(s, '/api/v3/qualityprofile').catch(() => [])))).flat();
+  return { allowed: ps.some((p) => p.items.some((i) => i.allowed && REMUX.test(i.quality?.name || i.name))) };
+};
+// What each profile looked like before Remux was turned off, so turning it on puts it back exactly.
+const REMUX_FILE = path.join(process.env.DATA_DIR || '/data', 'remux-before.json');
+app.get('/api/remux', wrap(async () => (MOCK ? mock.remux() : remux())));
+app.post('/api/remux', wrap(async (req) => {
+  if (MOCK) return mock.remux(!!req.body?.allowed);
+  const on = !!req.body?.allowed, before = await fs.readFile(REMUX_FILE, 'utf8').then(JSON.parse).catch(() => ({}));
+  const nameOf = (i) => i.quality?.name || i.name, idOf = (i) => i.id ?? i.quality?.id, res = (i) => nameOf(i).match(/\d{3,4}p/)?.[0];
+  for (const svc of ['radarr', 'sonarr']) for (const p of await call(svc, '/api/v3/qualityprofile')) {
+    const key = `${svc}:${p.id}`, was = before[key], mine = p.items.filter((i) => REMUX.test(nameOf(i)));
+    if (on) {
+      if (mine.some((i) => i.allowed)) continue; // already on, or changed by hand since
+      // Without a note of how it was, allow it where Blu-ray of the same size is allowed
+      const want = mine.filter((i) => (was ? was.allowed.includes(idOf(i)) : p.items.some((x) => x.allowed && /^bluray-\d+p$/i.test(nameOf(x)) && res(x) === res(i))));
+      if (!want.length) continue;
+      for (const i of want) i.allowed = true;
+      if (was && p.cutoff === was.movedTo) p.cutoff = was.cutoff;
+    } else {
+      const allowed = mine.filter((i) => i.allowed).map(idOf);
+      if (!allowed.length || p.items.filter((i) => i.allowed).length === allowed.length) continue; // a Remux-only profile is a deliberate choice
+      const note = { allowed, cutoff: p.cutoff };
+      for (const i of mine) i.allowed = false;
+      if (!p.items.some((i) => i.allowed && idOf(i) === p.cutoff)) p.cutoff = idOf(p.items.filter((i) => i.allowed).at(-1));
+      before[key] = { ...note, movedTo: p.cutoff };
+      await fs.writeFile(REMUX_FILE, JSON.stringify(before)); // written first, so it's never lost halfway
+    }
+    await call(svc, `/api/v3/qualityprofile/${p.id}`, { method: 'PUT', body: p });
+  }
+  return remux();
+}));
+
 app.post('/api/downloads/:hash/:action', wrap(async (req) => {
   const { hash, action } = req.params;
   if (!/^[a-f0-9]{40}$/i.test(hash) && hash !== 'all') throw new HttpError(400, 'Bad id.');
   if (MOCK) return { ok: true };
   const pairs = action === 'pause' ? ['stop', 'pause'] : action === 'resume' ? ['start', 'resume'] : null;
   if (!pairs) throw new HttpError(400, 'Unknown action.');
+  if (action === 'resume' && hash !== 'all') {
+    const [t] = await qbit(`/api/v2/torrents/info?hashes=${hash}`);
+    if (t && !t.completed) await ensureRoom(t.amount_left); // once started, its space is already reserved
+  }
   try { await qbit(`/api/v2/torrents/${pairs[0]}`, { method: 'POST', form: { hashes: hash } }); }
   catch (e) { if (e.status === 404) await qbit(`/api/v2/torrents/${pairs[1]}`, { method: 'POST', form: { hashes: hash } }); else throw e; }
   return { ok: true };
@@ -258,11 +406,11 @@ app.get('/api/library/:kind', wrap(async (req) => {
   if (MOCK) return mock.library(req.params.kind);
   if (req.params.kind === 'tv') {
     const s = await call('sonarr', '/api/v3/series');
-    return s.map((x) => ({ id: x.id, title: x.title, year: x.year, poster: img(x.images, 'poster'), have: x.statistics?.episodeFileCount ?? 0, total: x.statistics?.episodeCount ?? 0 }))
+    return s.map((x) => ({ id: x.tmdbId || null, libId: x.id, type: 'tv', title: x.title, year: x.year, overview: x.overview, size: x.statistics?.sizeOnDisk || 0, added: x.added, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.statistics?.episodeFileCount ?? 0, total: x.statistics?.episodeCount ?? 0 }))
       .sort((a, b) => a.title.localeCompare(b.title));
   }
   const m = await call('radarr', '/api/v3/movie');
-  return m.map((x) => ({ id: x.id, title: x.title, year: x.year, poster: img(x.images, 'poster'), have: x.hasFile ? 1 : 0, total: 1 }))
+  return m.map((x) => ({ id: x.tmdbId, libId: x.id, type: 'movie', title: x.title, year: x.year, overview: x.overview, size: x.sizeOnDisk || 0, added: x.movieFile?.dateAdded || x.added, quality: x.movieFile?.quality?.quality?.name || null, runtime: x.runtime || null, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.hasFile ? 1 : 0, total: 1 }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }));
 
