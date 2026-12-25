@@ -1203,7 +1203,11 @@ app.get('*', (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(
 const port = Number(env('PORT', '3000'));
 app.listen(port, () => console.log(`Radiant ${updater.VERSION} on :${port}${MOCK ? ' (mock data)' : ''}`));
 // The guest address: the same app, but only guests can sign in, and only to watch
-if (cfg.guestPort && cfg.guestPort !== port) app.listen(cfg.guestPort, () => console.log(`Guest view on :${cfg.guestPort}`));
+// The guest door. Skipped while an update is being test-started (the running Radiant already holds this port),
+// and a port that's taken is logged instead of stopping Radiant.
+if (cfg.guestPort && cfg.guestPort !== port && !process.env.UPDATE_TEST) {
+  app.listen(cfg.guestPort, () => console.log(`Guest view on :${cfg.guestPort}`)).on('error', (e) => console.log(`Guest view not started (port ${cfg.guestPort}): ${e.code || e.message}`));
+}
 if (!MOCK) {
   updater.schedule();
   ix.boot().catch((e) => console.log('indexers:', e.message));
