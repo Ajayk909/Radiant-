@@ -1056,8 +1056,9 @@ app.get('/api/watch', wrap(async (req) => {
   if (!MOCK && !guestFile(req, rel)) throw new HttpError(403, 'Guests can only watch what was shared with them.');
   if (MOCK) return { hls: null, skip: { intro: [3, 9], outro: [14, 24], from: 'demo' } };
   if (!jelly.ok()) return { hls: null };
-  const item = await jelly.itemFor(rel).catch(() => null);
-  if (!item) return { hls: null }; // not in Jellyfin yet: play the file as it is
+  const item = await jelly.ensure(rel).catch(() => null);
+  // Still not in Jellyfin: phones can't play most files as they are, so the player says to try again shortly
+  if (!item) return { hls: null, pending: true };
   const src = await jelly.sources(item.Id).catch(() => null), st = src?.MediaStreams || [];
   const label = (x) => x.DisplayTitle || [x.Language, x.Codec].filter(Boolean).join(' ') || `Track ${x.Index}`;
   const audios = st.filter((x) => x.Type === 'Audio'), subsAll = st.filter((x) => x.Type === 'Subtitle');

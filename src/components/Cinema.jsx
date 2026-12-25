@@ -67,7 +67,7 @@ export default function Cinema({ file, what, onClose, onOther, onNext }) {
     if (lastFile.current !== file.file) { lastFile.current = file.file; resumeAt.current = null; }
     if (resumeAt.current == null) { let at = 0; try { at = Number(localStorage.getItem(key)) || 0; } catch { /* storage off */ } resumeAt.current = at; }
     const q = new URLSearchParams({ file: file.file, q: qNow, ...(pick.audio != null ? { audio: pick.audio } : {}), ...(pick.sub != null ? { sub: pick.sub } : {}) });
-    if (hlsOk()) api(`/watch?${q}`).then((w) => { if (w.skip) setSeg(w.skip); if (w.hls) setTracks({ audio: w.audio || [], subs: w.subs || [], audioOn: w.audioOn, subOn: w.subOn }); start(w.hls || streamUrl(file.file)); }).catch(() => start(streamUrl(file.file)));
+    if (hlsOk()) api(`/watch?${q}`).then((w) => { if (w.pending && /\.(mkv|avi)$|x265|hevc|h\.?265/i.test(file.file + ' ' + (file.codec || ''))) { if (live) { setWait(false); setBad('pending'); } return; } if (w.skip) setSeg(w.skip); if (w.hls) setTracks({ audio: w.audio || [], subs: w.subs || [], audioOn: w.audioOn, subOn: w.subOn }); start(w.hls || streamUrl(file.file)); }).catch(() => start(streamUrl(file.file)));
     else start(streamUrl(file.file));
     return () => { live = false; clearTimeout(stuck); };
   }, [file.file, pick, qNow]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -214,9 +214,14 @@ export default function Cinema({ file, what, onClose, onOther, onNext }) {
 
       {bad ? (
         <div className="cinema-bad">
-          <h3>This video won&rsquo;t play here</h3>
-          <p>It&rsquo;s saved in a format{file.codec ? ` (${file.codec})` : ''} this browser can&rsquo;t decode. VLC plays it.</p>
-          <div className="cin-bad-do"><button className="btn white" onClick={onOther}>Choose another player</button><button className="btn frost" onClick={onClose}>Close</button></div>
+          {bad === 'pending' ? <>
+            <h3>Almost ready</h3>
+            <p>This just finished downloading and Jellyfin is still adding it. Try again in a minute, or play it in VLC now.</p>
+          </> : <>
+            <h3>This video won&rsquo;t play here</h3>
+            <p>It&rsquo;s saved in a format{file.codec ? ` (${file.codec})` : ''} this browser can&rsquo;t decode. VLC plays it.</p>
+          </>}
+          <div className="cin-bad-do">{bad === 'pending' && <button className="btn white" onClick={() => setPick((x) => ({ ...x }))}>Try again</button>}<button className={`btn ${bad === 'pending' ? 'frost' : 'white'}`} onClick={onOther}>Choose another player</button><button className="btn frost" onClick={onClose}>Close</button></div>
         </div>
       ) : (
         <>

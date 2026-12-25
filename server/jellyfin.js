@@ -36,6 +36,23 @@ export default function jellyfin({ log = console.log } = {}) {
     if (Date.now() - index.at > 5 * 60e3 || !index.byPath.has(p)) await reindex().catch((e) => log('jellyfin index:', e.message));
     return index.byPath.get(p) || null;
   }
+  // A file Jellyfin hasn't added yet (a fresh download): ask it to scan just that file, then wait up to ~20 s
+  const asked = new Map();
+  async function ensure(rel) {
+    const have = await itemFor(rel);
+    if (have) return have;
+    const p = '/data/' + String(rel).replace(/^\/+/, '');
+    if (Date.now() - (asked.get(p) || 0) > 60e3) {
+      asked.set(p, Date.now());
+      await jf('/Library/Media/Updated', { method: 'POST', body: { Updates: [{ Path: p, UpdateType: 'Created' }] } }).catch((e) => log('jellyfin scan:', e.message));
+    }
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 2500));
+      await reindex().catch(() => {});
+      if (index.byPath.has(p)) return index.byPath.get(p);
+    }
+    return null;
+  }
 
   // ---- The hidden player user, and one token per link ----
   async function player() {
@@ -128,5 +145,5 @@ export default function jellyfin({ log = console.log } = {}) {
   // One request to Jellyfin with a player token, for the HLS proxy. The token never goes to the browser.
   const raw = (p, token, signal, extra = {}) => fetch(J.url + p, { headers: { ...extra, Authorization: auth(token) }, signal });
 
-  return { ok, itemFor, linkToken, sweep, enforce, deleteUser, refresh, users, sources, raw, segments };
+  return { ok, itemFor, ensure, linkToken, sweep, enforce, deleteUser, refresh, users, sources, raw, segments };
 }
