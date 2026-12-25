@@ -78,7 +78,7 @@ function VlcPanel({ what, files, file, onBack, always }) {
 
 // "What should play this?" A show or an album asks which file first.
 export default function PlaySheet({ what, onClose }) {
-  const { launch, say, guest } = useApp(), { player, last } = usePrefs(), players = usePlayers();
+  const { launch, say, guest, me } = useApp(), { player, last } = usePrefs(), players = usePlayers();
   const [files, setFiles] = useState(what.file ? [what.file] : null), [file, setFile] = useState(what.file || null);
   const [err, setErr] = useState(null), [always, setAlways] = useState(false), [busy, setBusy] = useState(null), [vlc, setVlc] = useState(!!what.vlc);
   useEffect(() => {
@@ -113,10 +113,15 @@ export default function PlaySheet({ what, onClose }) {
                 <span className="face">{p.face}</span><b>{p.name}</b><small>{busy === p.id ? 'Opening' : mark(p.id) || p.hint}</small>{player === p.id && <Check size={15} weight="bold" />}
               </button>))}
             </div>
-            {!pc && !phone && !guest && <p className="tip"><PlayCircle size={22} weight="duotone" />VLC, mpv and your other PC players open files directly when you use Radiant in the Media Stack desktop app.</p>}
+            {!pc && !phone && !guest && <p className="tip"><PlayCircle size={22} weight="duotone" />VLC, mpv and your other PC players open files directly when you use Radiant's Windows app.</p>}
             <footer>
               <label className="tick"><input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} /><span>Always use this on this device</span></label>
               {pc && <button className="btn quiet small" onClick={() => pc.reveal(file.file).catch((e) => say('err', e.message))}><FolderOpen size={17} />Show in folder</button>}
+              {!pc && me?.downloads && (
+                <a className="btn quiet small" href={`/api/download?file=${encodeURIComponent(file.file)}`} download onClick={() => say('ok', `Saving ${file.label || what.title} (${fmtBytes(file.size)}) to this device.${phone ? ' It goes to your Downloads.' : ''}`)}>
+                  <DownloadSimple size={17} />Save to this device
+                </a>
+              )}
             </footer>
           </>
         )}

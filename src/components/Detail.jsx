@@ -35,6 +35,9 @@ function Episodes({ item, files }) {
 
 export default function Detail({ item }) {
   const { close, say, play, remove } = useApp(), box = useDialog(close), relRef = useRef(null);
+  // Smart search: the season and episode picker with sorted results (shows and anime). Off: the plain list, as before.
+  const [smart, setSmart] = useState(() => { try { return localStorage.getItem('radiant.smart') !== 'off'; } catch { return true; } });
+  const flipSmart = () => setSmart((v) => { try { localStorage.setItem('radiant.smart', v ? 'off' : 'on'); } catch { /* private mode */ } return !v; });
   const [rel, setRel] = useState(false), [req, setReq] = useState(null), [tape, setTape] = useState(false);
   const { data } = useData(`/details/${item.type}/${item.id}`, { maxAge: 60000 });
   const d = { ...item, ...data, poster: data?.poster || item.poster, backdrop: data?.backdrop || item.backdrop };
@@ -65,6 +68,7 @@ export default function Detail({ item }) {
               : asked ? <span className="btn done"><Check size={18} weight="bold" />Requested</span>
               : <button className="btn lit" onClick={request} disabled={req === 'busy'}><Sparkle size={18} weight="fill" />{req === 'busy' ? 'Requesting' : 'Get it for me'}</button>}
             {!rel && <button className="btn tile" onClick={() => setRel(true)}><ListMagnifyingGlass size={18} />Browse releases</button>}
+            {item.type === 'tv' && <button className={`btn tile smart-switch ${smart ? 'on' : ''}`} role="switch" aria-checked={smart} onClick={flipSmart} title={smart ? 'On: pick a season or episode, results sorted into groups' : 'Off: every result in one list, as it comes from your indexers'}><i aria-hidden="true" />Smart search</button>}
             {d.trailer && <button className="btn tile" onClick={() => { setTape(!tape); box.current.scrollTo({ top: 0, behavior: 'smooth' }); }}><FilmReel size={18} />{tape ? 'Close trailer' : 'Trailer'}</button>}
             {owned && <button className="btn tile bin" onClick={() => remove(me)}><Trash size={18} />Delete</button>}
           </div>
@@ -78,7 +82,7 @@ export default function Detail({ item }) {
             {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
           </div>
           {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
-          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} /></section>}
+          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
           {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>

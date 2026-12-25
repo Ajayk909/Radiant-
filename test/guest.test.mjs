@@ -61,7 +61,8 @@ for (const [label, port] of [['main address', PORT], ['guest address', GUEST]]) 
     const refused = [], wrong = [];
     for (const [m, raw] of ROUTES) {
       const p = fill(raw), r = await call(port, m, p, cookie);
-      if (guestMay(m, p)) { if (r.status === 403 && !/files|stream|vlc|cover/.test(p)) wrong.push(`${m} ${p} -> ${r.status} (should be allowed)`); continue; }
+      if (guestMay(m, p)) { if (r.status === 403 && !/files|stream|vlc|cover|books/.test(p)) // books need the Books library shared
+        wrong.push(`${m} ${p} -> ${r.status} (should be allowed)`); continue; }
       if (r.status === 403) refused.push(p); else wrong.push(`${m} ${p} -> ${r.status}`);
     }
     assert.deepEqual(wrong, [], 'routes a guest could reach');

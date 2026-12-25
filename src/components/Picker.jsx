@@ -4,7 +4,6 @@ import { api, fmtBytes } from '../api.js';
 import { useApp } from '../App.jsx';
 import Lottie from './Lottie.jsx';
 import Sheet from './Sheet.jsx';
-import { useVpnGate } from './Releases.jsx';
 
 const epName = (f) => (f.extra ? f.file.replace(/\.[^.]+$/, '') : f.episodes.length ? `${f.season === 0 ? 'Special' : 'Episode'} ${f.episodes.join('–')}` : f.file.replace(/\.[^.]+$/, ''));
 
@@ -26,16 +25,17 @@ function Episode({ f, on, toggle }) {
 
 // Batch or season pack -> seasons and episodes; only ticked files download, then Sonarr files them
 export default function Picker({ release, onClose }) {
-  const { say } = useApp(), [gate, vpnSheet] = useVpnGate();
+  const { say } = useApp();
   const [id, setId] = useState(null), [v, setV] = useState(null), [err, setErr] = useState(null), [pick, setPick] = useState(new Set()), [extras, setExtras] = useState(false), [busy, setBusy] = useState(false);
   const started = useRef(false), sent = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    gate(async (vpnOk) => {
-      try { const r = await api('/picker', { method: 'POST', body: { ...release, vpnOk } }); setId(r.id); }
+    // The VPN question was asked before this opened (Releases), so the file list is requested straight away
+    (async () => {
+      try { const r = await api('/picker', { method: 'POST', body: { ...release, vpnOk: !!release.vpnOk } }); setId(r.id); }
       catch (e) { setErr(e.message); }
-    });
+    })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!id) return undefined;
@@ -45,7 +45,7 @@ export default function Picker({ release, onClose }) {
         const x = await api(`/picker/${id}`);
         if (!live) return;
         setV(x);
-        if (x.state === 'listing' || x.state === 'downloading' || x.state === 'importing') t = setTimeout(poll, x.state === 'listing' ? 1500 : 4000);
+        if (['listing', 'matching', 'downloading', 'importing'].includes(x.state)) t = setTimeout(poll, x.state === 'listing' || x.state === 'matching' ? 1500 : 4000);
       } catch (e) { if (live) setErr(e.message); }
     };
     poll(); return () => { live = false; clearTimeout(t); };
@@ -65,10 +65,18 @@ export default function Picker({ release, onClose }) {
   const state = v?.state, shown = (v?.seasons || []).filter((s) => s.key !== 'extras' || extras), extraCount = v?.seasons?.find((s) => s.key === 'extras')?.files.length || 0;
   return (
     <Sheet title={v?.series?.title || release.title || 'Pick episodes'} onClose={close} className="picker">
-      {vpnSheet}
       {err ? <div className="note err" role="alert">{err}</div>
         : !v || state === 'listing' ? (
-          <div className="pick-wait" role="status"><Lottie name="loader" size={120} /><p><b>Reading the file list.</b> Nothing is downloaded yet; this takes a few seconds for a magnet link.</p></div>
+          <div className="pick-wait" role="status"><Lottie name="loader" size={120} />
+            <p><b>{v?.stuck ? 'Nobody is sharing the file list' : 'Reading the file list.'}</b> {v?.stuck ? 'This release has too few seeders for qBittorrent to get its file list. Close this and pick a release with more people sharing it.' : v?.slow ? 'Still asking other people for the file list. Releases with few seeders can take a minute or two.' : 'Nothing is downloaded yet; this takes a few seconds for a magnet link.'}</p>
+            {v?.stuck && <div className="ask-do"><button className="btn lit" onClick={close} data-autofocus>Close</button></div>}
+          </div>
+        ) : state === 'matching' ? (
+          <div className="pick-wait" role="status"><Lottie name="loader" size={120} />
+            <p><b>Sorting {v.files} files into seasons and episodes.</b>{v.total ? ` ${v.done} of ${v.total}` : ''}</p>
+            {v.total > 0 && <div className="line" role="progressbar" aria-valuemin={0} aria-valuemax={v.total} aria-valuenow={v.done}><i style={{ transform: `scaleX(${v.done / v.total})` }} /></div>}
+            {v.error && <p className="soft">{v.error} Trying again.</p>}
+          </div>
         ) : state === 'downloading' || state === 'importing' || state === 'done' || state === 'failed' ? (
           <div className="pick-wait" role="status">
             {state === 'done' ? <Check size={54} weight="bold" className="ok-mark" /> : <Lottie name="loader" size={110} />}

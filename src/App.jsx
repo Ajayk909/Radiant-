@@ -105,7 +105,7 @@ export default function App() {
     setChoose(what);
   }, [launch, say]);
   const removed = useCallback((what, done) => {
-    setDoomed(null); setDetail(null); stale('/downloads', '/library', '/disk', '/storage', '/audio', '/trending', '/discover', '/details', '/files');
+    setDoomed(null); setDetail(null); stale('/downloads', '/library', '/disk', '/storage', '/audio', '/books', '/trending', '/discover', '/details', '/files');
     say('ok', `${done.title} was deleted.`);
   }, [say]);
 
@@ -157,7 +157,7 @@ export default function App() {
         {choose && <PlaySheet what={choose} onClose={() => setChoose(null)} />}
         {doomed && <DeleteSheet what={doomed} onClose={() => setDoomed(null)} onDone={(d) => removed(doomed, d)} />}
         {pick && <Picker release={pick} onClose={() => setPick(null)} />}
-        {film && <Cinema {...film} onClose={() => setFilm(null)} onOther={() => { setFilm(null); setChoose(film.what); }} />}
+        {film && <Cinema {...film} onClose={() => setFilm(null)} onOther={() => { setFilm(null); setChoose(film.what); }} onNext={(f) => setFilm((x) => (x ? { ...x, file: f } : x))} />}
       </Suspense>
       {updating && <Updating from={update?.version} onClose={() => setUpdating(false)} />}
       <Toast t={toast} />

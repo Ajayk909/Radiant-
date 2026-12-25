@@ -1,5 +1,5 @@
 // "Share library": watch-only access for someone else, and "Shared with": who has it, and Revoke.
-// One share = a Wizarr invite (a Plex share and/or a Jellyfin account, downloads off)
+// One share = a Wizarr invite (a Plex share and/or a Jellyfin account)
 //           + a Radiant guest login (Library and players only, enforced in auth.js).
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -11,7 +11,7 @@ const FILE = path.join(DATA, 'shares.json');
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 // Library names on Plex and Jellyfin for each kind Radiant offers
-const SERVER_NAMES = { movies: ['movies', 'films'], tv: ['tv shows', 'shows', 'tv'], anime: ['anime'], music: ['music'] };
+const SERVER_NAMES = { movies: ['movies', 'films'], tv: ['tv shows', 'shows', 'tv'], anime: ['anime'], music: ['music'], books: ['books'] };
 
 export default function share({ users, jellyfin, log = console.log }) {
   const W = { url: env('WIZARR_URL', 'http://wizarr:5690'), key: env('WIZARR_API_KEY') };
@@ -44,7 +44,7 @@ export default function share({ users, jellyfin, log = console.log }) {
     };
   }
 
-  async function create({ name, days, libraries, servers }, req) {
+  async function create({ name, days, libraries, servers, downloads }, req) {
     name = String(name || '').trim().slice(0, 40);
     if (!name) throw fail(400, 'Say who this is for.');
     days = Number(days);
@@ -53,9 +53,9 @@ export default function share({ users, jellyfin, log = console.log }) {
     if (!libraries.length) throw fail(400, 'Pick at least one library to share.');
     const want = new Set(Array.isArray(servers) ? servers : ['plex', 'jellyfin', 'radiant']);
     const expires = days ? Date.now() + days * 864e5 : null;
-    const s = { id: 's_' + crypto.randomBytes(5).toString('hex'), name, created: Date.now(), expires, libraries, servers: [...want] };
+    const s = { id: 's_' + crypto.randomBytes(5).toString('hex'), name, created: Date.now(), expires, libraries, servers: [...want], downloads: downloads !== false };
 
-    // 1. Plex and Jellyfin through Wizarr: watch only, no downloads or sync, no live TV, no uploads
+    // 1. Plex and Jellyfin through Wizarr: downloads only if this share allows them; no live TV, no uploads
     const media = [...want].filter((x) => x === 'plex' || x === 'jellyfin');
     if (media.length) {
       const [sv, lb] = await Promise.all([wz('/servers'), wz('/libraries')]);
@@ -64,7 +64,7 @@ export default function share({ users, jellyfin, log = console.log }) {
       const libIds = (lb?.libraries || []).filter((l) => libraries.some((k) => SERVER_NAMES[k].includes(String(l.name).toLowerCase()))).map((l) => l.id);
       const inv = await wz('/invitations', { method: 'POST', body: {
         server_ids: ids, library_ids: libIds, expires_in_days: days === 1 || days === 7 ? days : 30,
-        duration: days ? String(days) : 'unlimited', unlimited: !days, allow_downloads: false, allow_live_tv: false, allow_mobile_uploads: false,
+        duration: days ? String(days) : 'unlimited', unlimited: !days, allow_downloads: s.downloads, allow_live_tv: false, allow_mobile_uploads: false,
       } });
       const i = inv?.invitation || {};
       s.wizarr = { id: i.id, code: i.code, url: `${base(5690, req)}${i.url || `/j/${i.code}`}` };
@@ -90,7 +90,7 @@ export default function share({ users, jellyfin, log = console.log }) {
       const usedBy = i ? accountsFor(i, accounts) : [];
       const g = guests.filter((x) => x.share === s.id);
       return {
-        id: s.id, name: s.name, created: s.created, expires: s.expires, expired: !!(s.expires && s.expires < now), libraries: s.libraries, servers: s.servers,
+        id: s.id, name: s.name, created: s.created, expires: s.expires, expired: !!(s.expires && s.expires < now), libraries: s.libraries, servers: s.servers, downloads: s.downloads !== false,
         invite: s.wizarr ? { url: s.wizarr.url, status: i ? i.status || (i.used_at ? 'used' : 'pending') : 'gone' } : null,
         radiant: s.radiant ? { url: s.radiant.url, joined: g.filter((x) => x.name).map((x) => x.name) } : null,
         accounts: usedBy.map((a) => ({ name: a.username, server: a.server_type || a.server })),
@@ -128,11 +128,30 @@ export default function share({ users, jellyfin, log = console.log }) {
     return { ok: true, ...done };
   }
 
+  // Saving to their own device: on unless switched off for that person (shares made before this setting count as on)
+  async function allowsDownloads(id) {
+    await load();
+    const s = db.shares.find((x) => x.id === id);
+    return !!s && s.downloads !== false && !(s.expires && s.expires < Date.now());
+  }
+  async function setDownloads(id, on) {
+    await load();
+    const s = db.shares.find((x) => x.id === id);
+    if (!s) throw fail(404, 'That share is gone.');
+    s.downloads = !!on; await save();
+    return { ok: true, downloads: s.downloads };
+  }
+  // The Jellyfin accounts whose share allows downloads, so Jellyfin's own Download button works for them
+  async function jellyfinDownloaders() {
+    const all = await list();
+    return new Set(all.filter((s) => s.downloads && !s.expired).flatMap((s) => s.accounts.filter((a) => String(a.server).toLowerCase() === 'jellyfin').map((a) => a.name)));
+  }
+
   // Expired shares are revoked by themselves, once an hour
   async function sweep() {
     await load();
     for (const s of db.shares.filter((x) => x.expires && x.expires < Date.now())) await revoke(s.id).catch((e) => log('share expiry:', e.message));
   }
 
-  return { options, create, list, revoke, sweep, base };
+  return { options, create, list, revoke, sweep, base, allowsDownloads, setDownloads, jellyfinDownloaders };
 }

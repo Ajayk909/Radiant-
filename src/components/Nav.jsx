@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { House, FilmSlate, Television, MusicNotes, Headphones, BookOpen, DownloadSimple, Stack, MagnifyingGlass, GearSix, FlowerLotus, GameController, CaretDown, SignOut } from '@phosphor-icons/react';
+import { House, FilmSlate, Television, MusicNotes, Headphones, BookOpen, DownloadSimple, Stack, MagnifyingGlass, GearSix, FlowerLotus, GameController, CaretDown, SignOut, AppWindow, X } from '@phosphor-icons/react';
+import { STREAMS } from '../data.js';
 import { PRIMARY, SECONDARY } from '../data.js';
 import { useApp } from '../App.jsx';
 import { useData } from '../lib/data.js';
 import { Logo } from './Brand.jsx';
+import { iosDevice, useInstall } from '../lib/install.js';
 
 export const STREAM_ICON = { movies: FilmSlate, tv: Television, music: MusicNotes, anime: FlowerLotus, games: GameController, audiobooks: Headphones, books: BookOpen };
 
@@ -35,6 +37,35 @@ function Ring() {
 }
 
 const TABS = [['home', 'Home', House, '#/'], ['library', 'Library', Stack, '#/library'], ['find', 'Search', MagnifyingGlass], ['downloads', 'Downloads', DownloadSimple, '#/downloads'], ['settings', 'Settings', GearSix, '#/settings']];
+// "Install app": Radiant on their home screen or desktop, like any other app
+function InstallButton({ tab = false }) {
+  const { say } = useApp(), app = useInstall(), [steps, setSteps] = useState(false);
+  if (!app.can) return null;
+  const go = async () => {
+    const r = await app.install();
+    if (r === 'steps') setSteps(true);
+    else if (r === 'done') say('ok', 'Radiant is installed. Open it from your home screen or apps.');
+  };
+  return (
+    <>
+      {tab ? <button onClick={go}><AppWindow size={23} /><span>Install</span></button>
+        : <button className="btn tile small" onClick={go}><AppWindow size={17} />Install app</button>}
+      {steps && (
+        <div className="install-steps glass" role="dialog" aria-label="Install Radiant">
+          <button className="btn quiet small install-x" aria-label="Close" onClick={() => setSteps(false)}><X size={16} weight="bold" /></button>
+          <b>Put Radiant on your home screen</b>
+          {iosDevice ? (
+            <ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+          ) : (
+            <ol><li>Open your browser&rsquo;s menu (&#8942; or &#8943;).</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li></ol>
+          )}
+          <small className="soft">Radiant then opens full screen like any app. Keep Tailscale on to use it away from home.</small>
+        </div>
+      )}
+    </>
+  );
+}
+
 // What a guest sees: their library and a way out. Nothing else exists for them (the server refuses the rest too).
 function GuestNav() {
   const { me, signOut } = useApp();
@@ -43,10 +74,11 @@ function GuestNav() {
       <header className="bar guest-bar">
         <a href="#/library" className="brand" aria-label="Radiant, library"><Logo size={38} /><b>Radiant</b></a>
         <nav aria-label="Main" className="links"><a href="#/library" className="on" aria-current="page">Library</a></nav>
-        <div className="tools"><span className="guest-who">{me?.name}</span><button className="btn tile small" onClick={signOut}><SignOut size={17} />Sign out</button></div>
+        <div className="tools"><InstallButton /><span className="guest-who">{me?.name}</span><button className="btn tile small" onClick={signOut}><SignOut size={17} />Sign out</button></div>
       </header>
       <nav className="tabs glass guest-tabs" aria-label="Main">
         <a href="#/library" className="on" aria-current="page"><Stack size={23} weight="fill" /><span>Library</span></a>
+        <InstallButton tab />
         <button onClick={signOut}><SignOut size={23} /><span>Sign out</span></button>
       </nav>
     </>
@@ -68,6 +100,8 @@ function OwnerNav({ route }) {
   const is = (k) => (cur === k ? { className: 'on', 'aria-current': 'page' } : {});
   return (
     <>
+      <Rail cur={cur} />
+      <TopTools cur={cur} />
       <header className={`bar ${down ? 'down' : ''}`}>
         <a href="#/" className="brand" aria-label="Radiant, home"><Logo size={38} /><b>Radiant</b></a>
         <nav aria-label="Main" className="links">
@@ -88,5 +122,45 @@ function OwnerNav({ route }) {
           : <button key={k} onClick={find}><I size={23} /><span>{l}</span></button>))}
       </nav>
     </>
+  );
+}
+
+// Neon Plum and Noir: a slim bar of icons down the left, with a label on hover
+const RAIL = [['home', 'Home', House, '#/'], ...['movies', 'tv', 'anime', 'music', 'games', 'audiobooks', 'books'].map((id) => [`s-${id}`, STREAMS.find((x) => x.id === id).name, STREAM_ICON[id], `#/s/${id}`]),
+  ['library', 'My library', Stack, '#/library'], ['downloads', 'Downloads', DownloadSimple, '#/downloads']];
+function Rail({ cur }) {
+  const { update } = useApp(), set = ['settings', 'services', 'indexers', 'shared', 'setup'].includes(cur);
+  return (
+    <nav className="rail" aria-label="Main">
+      <a href="#/" className="rail-logo" aria-label="Radiant, home"><Logo size={40} /></a>
+      <div className="rail-list">
+        {RAIL.map(([k, l, I, h]) => (
+          <a key={k} href={h} className={`rail-btn ${cur === k ? 'on' : ''}`} aria-current={cur === k ? 'page' : undefined} aria-label={l}>
+            {k === 'downloads' && <Ring />}<I size={22} weight={cur === k ? 'fill' : 'regular'} /><span className="rail-tip" aria-hidden="true">{l}</span>
+          </a>))}
+      </div>
+      <a href="#/settings" className={`rail-btn ${set ? 'on' : ''}`} aria-current={set ? 'page' : undefined} aria-label={update?.available ? 'Settings, update ready' : 'Settings'}>
+        <GearSix size={22} weight={set ? 'fill' : 'regular'} />{update?.available && <i className="dot" />}<span className="rail-tip" aria-hidden="true">Settings</span>
+      </a>
+    </nav>
+  );
+}
+
+// The search pill and what's downloading, floating at the top right
+// Pages with a search of their own (each stream, My library) don't get a second one; Ctrl K still searches everything there
+function TopTools({ cur }) {
+  const { find } = useApp(), own = cur.startsWith('s-') || cur === 'library';
+  const { data = [] } = useData('/downloads', { every: 6000 });
+  const on = data.filter((t) => t.progress < 1 && t.dlspeed > 0);
+  const all = on.reduce((a, t) => a + t.size, 0), pct = all ? Math.round((on.reduce((a, t) => a + t.size * t.progress, 0) / all) * 100) : 0;
+  return (
+    <div className="top-tools">
+      {!own && <button className="top-find" onClick={find}><MagnifyingGlass size={19} /><span>Search movies, shows, anime, music, games</span><kbd>Ctrl K</kbd></button>}
+      {on.length > 0 && (
+        <a className="top-dl" href="#/downloads" aria-label={`${on.length} downloading, ${pct}%`}>
+          <span className="top-dl-ring" style={{ '--p': `${pct}%` }}><i /></span>{on.length} downloading · {pct}%
+        </a>
+      )}
+    </div>
   );
 }

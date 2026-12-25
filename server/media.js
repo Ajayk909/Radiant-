@@ -1,4 +1,4 @@
-// Finds and streams your media. The folder is mounted read-only: nothing in here can change a file.
+// Finds and streams your media. The folder is mounted read-only, except the book and audiobook folders (so Delete can remove one book; see drop.js).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseFile } from 'music-metadata';
@@ -80,7 +80,9 @@ async function readTags(rel) {
   return data;
 }
 export async function shelf(kind) {
-  const files = (await Promise.all([walk(`torrents/${kind}`, AUDIO), walk(`media/${kind}`, AUDIO)])).flat();
+  // An audiobook grabbed under Books (an .m4b in the books folder) belongs here too
+  const extra = kind === 'audiobooks' ? [walk('torrents/books', AUDIO), walk('media/books', AUDIO)] : [];
+  const files = (await Promise.all([walk(`torrents/${kind}`, AUDIO), walk(`media/${kind}`, AUDIO), ...extra])).flat();
   const read = [];
   for (let i = 0; i < files.length; i += 8) read.push(...await Promise.all(files.slice(i, i + 8).map(readTags)));
   const groups = new Map();

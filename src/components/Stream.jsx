@@ -6,11 +6,14 @@ import { useApp } from '../App.jsx';
 import { load } from '../lib/data.js';
 import Card, { Bones } from './Card.jsx';
 import Albums from './Albums.jsx';
-import LightField from './LightField.jsx';
 import Releases, { VpnBanner } from './Releases.jsx';
 import MusicLibrary, { MusicAuto } from './MusicLibrary.jsx';
 import GamesHere from './GamesHere.jsx';
 import GameLibrary from './GameLibrary.jsx';
+import Discover from './Discover.jsx';
+import Suggest from './Suggest.jsx';
+import WhereSheet, { Watching } from './WhereSheet.jsx';
+import { useData } from '../lib/data.js';
 
 export function useDebounced(v, ms = 400) {
   const [d, setD] = useState(v);
@@ -80,24 +83,29 @@ const GAME_TABS = [['find', 'Find games'], ['library', 'Game library'], ['here',
 function IndexerStream({ s, mood }) {
   const [q, setQ] = useState(() => asked(mood)), [run, setRun] = useState(() => asked(mood)), [tab, setTab] = useState('find');
   useEffect(() => { setRun(asked(mood)); setQ(asked(mood)); }, [mood]);
-  const m = s.moods.find((x) => x.id === mood), query = run || m?.query || '', searching = !!run || !!m, audio = !['books', 'games'].includes(s.id);
+  // A chip opens a page of suggestions for that category. Indexers are only searched for a name you pick or type,
+  // or when you ask for the category's raw releases.
+  const [where, setWhere] = useState(null);
+  const m = s.moods.find((x) => x.id === mood), [raw, setRaw] = useState(false), audio = !['books', 'games'].includes(s.id);
+  useEffect(() => setRaw(false), [mood]);
+  const query = run || (raw ? m?.query || '' : ''), searching = !!run || (raw && !!m);
+  const find = (name) => { setQ(name); setRun(name); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const auto = s.lidarr && tab === 'auto';
   return (
     <div className="page">
-      <section className="field">
-        <LightField kind={s.id} />
-        <div className="field-copy">
-          <h1>{s.name}</h1><p>{s.tagline}</p>
-          {s.lidarr && <nav className="seg field-tabs" aria-label="Music">{MUSIC_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
-          {s.games && <nav className="seg field-tabs" aria-label="Games">{GAME_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
-          {tab !== 'mine' && tab !== 'library' && tab !== 'here' && (
-            <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
-              <label className="search large"><MagnifyingGlass size={21} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={auto ? 'Find an artist or album for Lidarr' : `Find ${s.name.toLowerCase()} to download`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : s.id === 'games' ? 'Game title' : 'Title or author'} /></label>
-              <button className={`btn ${q.trim() ? 'lit' : 'tile'}`} disabled={!q.trim()}>{auto ? 'Look up' : 'Find'}</button>
-            </form>
-          )}
-        </div>
-      </section>
+      <header className="page-head stream-head">
+        <span className="stream-name"><h1>{s.name}</h1><small>{s.tagline}</small></span>
+        {tab !== 'mine' && tab !== 'library' && tab !== 'here' && (
+          <form className="head-find" onSubmit={(e) => { e.preventDefault(); if (q.trim()) setRun(q.trim()); }}>
+            <Suggest kind={s.id} q={q} onPick={(v) => { setQ(v); setRun(v); }}>
+              <label className="search"><MagnifyingGlass size={18} /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={auto ? 'Find an artist or album for Lidarr' : `Find ${s.name.toLowerCase()} to download`} placeholder={s.id === 'music' ? 'Artist, album or soundtrack' : s.id === 'games' ? 'Game title' : s.id === 'books' ? 'Title, author, manga or manhwa' : 'Title or author'} autoComplete="off" /></label>
+            </Suggest>
+            <button className={`btn ${q.trim() ? 'lit' : 'tile'}`} disabled={!q.trim()}>{auto ? 'Look up' : 'Find'}</button>
+          </form>
+        )}
+      </header>
+      {s.lidarr && <nav className="seg head-tabs" aria-label="Music">{MUSIC_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
+      {s.games && <nav className="seg head-tabs" aria-label="Games">{GAME_TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>}
       {s.games && tab === 'find' && <VpnBanner />}
       {tab === 'library' ? <GameLibrary />
         : tab === 'here' ? <GamesHere />
@@ -106,13 +114,27 @@ function IndexerStream({ s, mood }) {
         : (
           <>
             <Moods s={s} mood={run ? null : mood} />
-            {searching && <section className="block"><div className="block-head"><h2>{run ? <>Results for &ldquo;{run}&rdquo;</> : m.name}</h2><a className="btn tile small" href={`#/s/${s.id}`} onClick={() => setRun('')}>Clear</a></div><Releases query={query} stream={s.id} sub={!run && m?.cats} vpnShown={!!s.games} /></section>}
-            {audio && !searching && <section className="block"><h2>On this PC</h2><Albums kind={s.id} empty={<div className="empty"><h3>Nothing to play yet</h3><p>Search above or pick a mood. What you download plays right here.</p></div>} /></section>}
-            {s.games && !searching && <GamesHere />}
+            {searching && <section className="block"><div className="block-head"><h2>{run ? <>Results for &ldquo;{run}&rdquo;</> : <>{m.name}: newest releases</>}</h2><span className="head-acts">{s.id === 'books' && run && <button className="btn tile small" onClick={() => setWhere({ title: run })}>Where to read</button>}<a className="btn tile small" href={m && !run ? `#/s/${s.id}/${m.id}` : `#/s/${s.id}`} onClick={() => { setRun(''); setRaw(false); }}>{m && !run ? 'Back to suggestions' : 'Clear'}</a></span></div><Releases query={query} stream={s.id} sub={!run && m?.cats} vpnShown={!!s.games} /></section>}
+            {audio && !searching && !m && <OnThisPc kind={s.id} />}
+            {s.id === 'books' && !searching && !m && <Watching />}
+            {where && <WhereSheet what={where} onClose={() => setWhere(null)} />}
+            {!searching && m && (
+              <div className="topic-head">
+                <span><h2>{m.name}</h2><small className="soft">{m.note}. Pick one to find it on your indexers.</small></span>
+                <button className="btn tile small" onClick={() => setRaw(true)}>Show newest {m.name} releases</button>
+              </div>
+            )}
+            {!searching && <Discover key={m?.id || 'all'} kind={s.id} topic={m?.id} onFind={find} />}
           </>
         )}
     </div>
   );
+}
+// What's already on this PC, above the suggestions; left out while there's nothing yet
+function OnThisPc({ kind }) {
+  const { data } = useData(`/audio/${kind}`, { maxAge: 15000 });
+  if (!data?.length) return null;
+  return <section className="block"><h2>On this PC</h2><Albums kind={kind} /></section>;
 }
 export default function Stream({ id, mood }) {
   const s = streamById(id);

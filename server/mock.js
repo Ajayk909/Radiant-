@@ -25,13 +25,15 @@ export const discover = (type, genre) => {
     poster: art(t, list.indexOf(t)), backdrop: art(t, list.indexOf(t), 1280, 720), rating: 6.4 + ((i * 7) % 30) / 10,
     overview: 'A quiet story about light, distance and the people who wait for it. Placeholder text for the preview build.',
     status: i % 5 === 0 ? 5 : i % 7 === 0 ? 3 : null,
+    date: `${2014 + ((i * 3) % 11)}-${String((i % 12) + 1).padStart(2, '0')}-${String(((i * 7) % 27) + 1).padStart(2, '0')}`, genres: [[28, 53], [18, 878], [35, 10749], [27, 9648], [16, 14]][i % 5],
   }));
 };
 export const details = (type, id) => {
   const it = discover(type === 'tv' ? 'tv' : 'movies').find((x) => String(x.id) === String(id)) || discover('movies')[0];
   return { ...it, runtime: 118, genres: ['Drama', 'Sci-Fi', 'Mystery'], tagline: 'Some signals are meant to be found.', seasons: type === 'tv' ? 3 : null };
 };
-export const releases = (q, stream) => {
+export const releases = (q, stream, placed) => {
+  if (placed) return SHOW_RELEASES.map((t, i) => ({ guid: 'p' + i, indexerId: 1, title: t, indexer: ['Nyaa', 'TorrentGalaxy', 'EZTV', '1337x'][i % 4], size: (/S\d\d\b(?!E)|Batch|Complete|of 1\d\]/i.test(t) ? 18 + i : 0.4 + (i % 5) * 0.3) * 1e9, seeders: 1300 - i * 37, leechers: 20 + i, age: i, protocol: 'torrent', magnetUrl: 'magnet:?xt=urn:btih:' + 'b'.repeat(40) }));
   const base = q || 'Release';
   const tags = stream === 'music' ? ['FLAC 24bit', 'MP3 320', 'FLAC'] : stream === 'audiobooks' ? ['M4B', 'MP3 64kbps', 'Unabridged M4B'] : stream === 'books' ? ['EPUB', 'PDF', 'AZW3'] : ['2160p WEB-DL HDR', '1080p BluRay x265', '1080p WEB-DL', '720p WEBRip'];
   return Array.from({ length: 9 }, (_, i) => ({
@@ -48,7 +50,8 @@ export const downloads = () => [
   { hash: 'd'.repeat(40), name: 'Golden.Hour.Soundtrack.FLAC', progress: 1, state: 'uploading', size: 0.9e9, dlspeed: 0, upspeed: 4.5e5, eta: 8640000, category: 'music' },
   { hash: 'e'.repeat(40), name: 'The.Last.Lantern.2017.1080p.BluRay.x265', progress: 1, state: 'stalledUP', size: 6.4e9, dlspeed: 0, upspeed: 0, eta: 8640000, category: 'radarr' },
 ].filter((t) => !gone.has(t.hash));
-export const library = (kind) => (kind === 'tv' ? SHOWS : MOVIES).slice(0, 9).map((t, i) => ({ id: 1000 + i, libId: i, type: kind === 'tv' ? 'tv' : 'movie', title: t, year: 2015 + i, poster: art(t, i), backdrop: art(t, i, 1280, 720), have: i % 4 ? 1 : 0, total: 1, size: i % 4 ? (2 + i * 1.3) * 1e9 : 0, added: new Date(Date.now() - i * 864e5).toISOString(), quality: i % 2 ? 'Bluray-2160p' : 'WEBDL-1080p', runtime: 104 + i * 3 }));
+const DEMO_GENRES = [['Action', 'Adventure'], ['Drama'], ['Comedy'], ['Science Fiction', 'Action'], ['Drama', 'Romance'], ['Horror', 'Thriller'], ['Animation', 'Comedy'], ['Thriller', 'Crime'], ['Documentary']];
+export const library = (kind) => (kind === 'tv' ? SHOWS : MOVIES).slice(0, 9).map((t, i) => ({ id: 1000 + i, libId: i, type: kind === 'tv' ? 'tv' : 'movie', genres: DEMO_GENRES[i % 9], anime: kind === 'tv' && i % 3 === 2, title: t, year: 2015 + i, poster: art(t, i), backdrop: art(t, i, 1280, 720), have: i % 4 ? 1 : 0, total: 1, size: i % 4 ? (2 + i * 1.3) * 1e9 : 0, added: new Date(Date.now() - i * 864e5).toISOString(), quality: i % 2 ? 'Bluray-2160p' : 'WEBDL-1080p', runtime: 104 + i * 3 }));
 export const trending = () => discover('movies').slice(0, 6).flatMap((m, i) => [m, discover('tv')[i]]);
 export const files = (q) => (q.type === 'tv'
   ? Array.from({ length: 9 }, (_, i) => ({ file: `media/tv/e${i}.mkv`, size: 1.4e9, season: i < 5 ? 1 : 2, label: `S0${i < 5 ? 1 : 2}E0${(i % 5) + 1} ${['Arrival', 'Low water', 'The signal', 'Night bus', 'Home'][i % 5]}`, quality: 'WEBDL-1080p' }))
@@ -163,7 +166,7 @@ export const notifications = () => [
 
 // ---- 2.3: sharing, the episode picker, the game library, disks and music filing ----
 const day = 864e5;
-export const shareOptions = () => ({ libraries: ['movies', 'tv', 'anime', 'music'], servers: ['plex', 'jellyfin', 'radiant'] });
+export const shareOptions = () => ({ libraries: ['movies', 'tv', 'anime', 'music', 'books'], servers: ['plex', 'jellyfin', 'radiant'] });
 export const shareMade = (b = {}) => ({
   id: 'demo', name: String(b.name || 'Priya').slice(0, 40), libraries: b.libraries || ['movies', 'tv'], expires: b.days ? Date.now() + b.days * day : null,
   wizarr: (b.servers || []).some((s) => s !== 'radiant') ? { url: 'http://192.168.1.20:5690/j/K7QX2M' } : null,
@@ -200,3 +203,48 @@ export const disks = () => ({
   ],
 });
 export const filed = () => ({ ['d'.repeat(40)]: { state: 'filed', album: 'Ada Verne – Golden Hour (Original Soundtrack)', reason: null } });
+
+// Suggestions in demo mode: made-up titles with drawn covers
+const RECS = {
+  music: [['Top albums right now', ['Night Drive', 'Paper Moons', 'Slow Weather', 'Glass Hearts', 'Neon Rain', 'Low Tide', 'Copper Sky', 'Static Bloom']], ['Artists everyone is playing', ['Coastal Lines', 'Ada Verne', 'The Harbour Trio', 'Mira Vale', 'North Echo']], ['Hip-hop', ['City Lights', 'Gold Teeth', 'Westbound', 'Paper Trail']], ['K-pop & Asian', ['Starlight', 'Blue Hour', 'Neon Seoul', 'Sugar Rush']]],
+  audiobooks: [['Top audiobooks right now', ['The Long Road', 'Quiet Minds', 'Iron Crown', 'Small Wins', 'Deep Water']], ['Fantasy', ['Ember Crown', 'Ash Throne', 'Wyrmsong', 'The Glass Keep']]],
+  books: [['Trending this week', ['The Long Road', 'Quiet Minds', 'Iron Crown', 'Small Wins', 'Deep Water', 'Northern Lights']], ['Trending manhwa', ['Solo Leveling', 'Omniscient Reader', 'Tower of God', 'The Beginning After the End', 'Lookism']], ['Trending manga', ['Frieren', 'Chainsaw Man', 'Dandadan', 'Kagurabachi']], ['Fantasy', ['Ember Crown', 'Ash Throne', 'Wyrmsong']]],
+  games: [['Most played right now', ['Silent Orbit', 'Iron Valley', 'Neon Drift', 'Paper Kingdoms', 'Echo Run', 'Starfield Farm']], ['Top sellers', ['Glass Rivers', 'Northbound', 'Ember Season']], ['Role-playing', ['Ash Throne', 'The Quiet Hour', 'Wyrmsong']]],
+};
+export const recs = (kind, topic) => (RECS[kind] || []).map(([title, names], k) => ({
+  key: `${kind}${k}`, title: topic ? `${topic[0].toUpperCase()}${topic.slice(1)}: ${title.toLowerCase()}` : title, note: 'Demo suggestions', round: /Artists/.test(title),
+  items: names.map((n, i) => ({ id: kind === 'books' && /manhwa|manga/i.test(title) ? `al${1000 + k * 10 + i}` : `${kind}${k}-${i}`, name: n, sub: kind === 'games' ? '' : ['Ada Verne', 'Mira Chen', 'R. K. Sol'][i % 3], poster: art(n, i + k), wide: art(n, i + k, 1280, 720), hero: art(n, i + k, 1280, 720), query: n, discount: kind === 'games' && i === 2 ? 30 : 0 })),
+}));
+export const suggest = (kind, q) => {
+  const all = Object.values(RECS).flatMap((r) => r.flatMap(([, ns]) => ns));
+  const hit = [...new Set(all)].filter((n) => n.toLowerCase().includes(String(q).toLowerCase())).slice(0, 6).map((n, i) => ({ name: n, sub: kind === 'games' ? 'PC game' : 'Ada Verne', art: art(n, i, 92, 138), query: n }));
+  return kind === 'all' ? { music: hit.slice(0, 2), books: hit.slice(0, 2), games: hit.slice(0, 2) } : hit;
+};
+
+// Deleting books and albums in the demo: one looks owned by a download, the rest pretend they went
+export const dropFiles = (files = [], title = 'That', dry, whole) => ({ title, bytes: 2.4e8, blocked: false, pack: { name: 'Series Vol. 1-12 (Digital)', total: 12, others: 11, split: true }, items: [whole ? 'The download in qBittorrent (Series Vol. 1-12 (Digital)), with 11 other files in it' : 'This file, from the download in qBittorrent (Series Vol. 1-12 (Digital)). The other 11 stay.'], left: [] });
+
+// Where to read, and the watching list, in the demo
+export const where = (q) => ({
+  id: 206766, title: q.title || "There's No Such Thing as a Bad Lady", original: 'Sesange Nappeun Yeongaeneun Eopda', status: 'Ongoing', chapters: null, cover: art(q.title || 'Bad Lady', 3), anilist: 'https://anilist.co/manga/206766', english: true,
+  free: true, links: [{ site: 'WEBTOON', url: 'https://www.webtoons.com/en/', language: 'English', kind: 'Read', cost: 'free', price: 'Free' }, { site: 'Tappytoon', url: 'https://www.tappytoon.com/', language: 'English', kind: 'Read', cost: 'some', price: 'Some free' }, { site: 'Manta', url: 'https://manta.net/', language: 'English', kind: 'Read', cost: 'paid', price: 'Subscription' }, { site: 'Naver Webtoon', url: 'https://comic.naver.com/', language: 'Korean', kind: 'Read', cost: 'free', price: 'Free' }],
+  searches: [{ site: 'WEBTOON', url: 'https://www.webtoons.com/en/search?keyword=x', language: 'Search', kind: 'Search', cost: 'free', price: 'Free' }, { site: 'Tapas', url: 'https://tapas.io/search?q=x', language: 'Search', kind: 'Search', cost: 'wait', price: 'Free with waits' }, { site: 'Libby (OverDrive)', url: 'https://www.overdrive.com/search?q=x', language: 'Library', kind: 'Search', cost: 'free', price: 'Free with a library card' }, { site: 'hoopla', url: 'https://www.hoopladigital.com/search?q=x&type=direct', language: 'Library', kind: 'Search', cost: 'free', price: 'Free with a library card' }],
+});
+let followed = [];
+export const watching = () => followed;
+export const watchAdd = (b) => { const w = where(b); if (!followed.some((x) => x.id === w.id)) followed = [{ id: w.id, title: w.title, cover: w.cover, added: Date.now(), english: true, status: 'Ongoing', found: [] }, ...followed]; return followed; };
+export const watchDrop = () => { followed = []; return followed; };
+
+// A show with an arc season, as Bleach is on TMDB, and the kinds of names real groups use
+export const showInfo = () => ({ name: 'Silent Orbit', names: ['Silent Orbit', 'Shizuka na Kidou'], seasons: [{ n: 0, name: 'Specials', episodes: 3 }, { n: 1, name: 'Season 1', episodes: 24 }, { n: 2, name: 'The Long Night', episodes: 13 }] });
+const SHOW_RELEASES = [
+  '[SubsPlease] Silent Orbit - Nagai Yoru Hen - 07 (1080p) [AB12CD34].mkv', '[ToonsHub] Silent Orbit The Long Night S01E07 1080p CR WEB-DL AAC2.0 H.264 (Shizuka na Kidou: Nagai Yoru Hen, Dual-Audio, Multi-Subs)',
+  'Silent Orbit S02E06 1080p CR WEB-DL DUAL AAC2.0 H 264-VARYG (Silent Orbit: Nagai Yoru Hen, Dual-Audio)', '[Erai-raws] Silent Orbit - 24 [1080p][Multiple Subtitle]',
+  'Silent.Orbit.S01.1080p.BluRay.x265-GRP', '[Judas] Shizuka na Kidou (Silent Orbit) - S01E12 [1080p][HEVC x265 10bit][Multi-Subs]', '[Anime Time] Silent Orbit (Season 1) [BD 1080p][Dual Audio][Batch]',
+  'Silent Orbit The Long Night S01E05 1080p CR WEB-DL AAC2.0 H.264-VARYG (Nagai Yoru Hen)', '[SubsPlease] Silent Orbit - Nagai Yoru Hen - 06 (1080p) [EF56AB78].mkv',
+  'Silent Orbit S01-S02 1080p BluRay Dual Audio x265-Complete', 'Silent Orbit The Movie Starfall 2024 1080p WEB-DL', '[Erai-raws] Silent Orbit - 23 [1080p][English Dub]',
+  'Silent Orbit Recap Special OVA 1080p', 'Silent Orbit Academy S01E03 1080p WEB-DL', '[SubsPlease] Silent Orbit - 13 (1080p) [CD90EF12].mkv', 'Silent Orbit S01E01-12 1080p WEB-DL Batch',
+];
+
+// Demo lyrics: made-up lines, timed
+export const lyrics = () => ({ source: 'Demo', lines: ['Headlights on the empty road', 'Counting signs I used to know', 'Radio hums a quiet tune', 'Somewhere past the silver moon', '', 'Drive on, drive on', 'Till the night is gone', 'Drive on, drive on', 'Morning comes along'].map((line, i) => ({ t: 2 + i * 3, line })) });

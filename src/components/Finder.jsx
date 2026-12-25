@@ -11,18 +11,22 @@ const PAGES = [...STREAMS.map((s) => ({ name: s.name, href: `#/s/${s.id}` })), {
 export default function Finder({ onClose }) {
   const { open } = useApp(), box = useDialog(onClose);
   const [q, setQ] = useState(''), [r, setR] = useState({ q: '', items: [] }), [at, setAt] = useState(0);
-  const dq = useDebounced(q.trim(), 280), rows = useRef([]);
+  const dq = useDebounced(q.trim(), 280), rows = useRef([]), [more, setMore] = useState({ q: '', music: [], books: [], games: [] });
   useEffect(() => {
     let live = true;
-    if (dq.length > 1) api(`/search?q=${encodeURIComponent(dq)}`).then((xs) => live && setR({ q: dq, items: xs.filter((x) => x.poster).slice(0, 7) })).catch(() => live && setR({ q: dq, items: [] }));
+    if (dq.length > 1) api(`/search?q=${encodeURIComponent(dq)}`).then((xs) => live && setR({ q: dq, items: xs.filter((x) => x.poster).slice(0, 6) })).catch(() => live && setR({ q: dq, items: [] }));
     else setR({ q: dq, items: [] });
+    // Music, books and games have no catalog of their own here: likely titles come from public charts and catalogs
+    if (dq.length > 1) api(`/suggest?kind=all&q=${encodeURIComponent(dq)}`).then((x) => live && setMore({ q: dq, ...x })).catch(() => live && setMore({ q: dq, music: [], books: [], games: [] }));
+    else setMore({ q: '', music: [], books: [], games: [] });
     return () => { live = false; };
   }, [dq]);
   useEffect(() => setAt(0), [q, r]);
   const pages = PAGES.filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
   // A typed name can also go straight to a stream's own search, so music, anime and games aren't only found as movies
   const word = q.trim(), within = word.length > 1 ? PRIMARY.filter((s) => s.id !== 'movies').map((s) => ({ p: { name: s.name, href: `#/s/${s.id}/find=${encodeURIComponent(word)}`, find: true, id: s.id } })) : [];
-  const all = [...r.items.map((x) => ({ x })), ...within, ...pages.map((p) => ({ p }))];
+  const sug = ['music', 'books', 'games'].flatMap((k) => (more[k] || []).map((x) => ({ p: { name: x.name, sub: `${x.sub ? `${x.sub} · ` : ''}${STREAMS.find((t) => t.id === k)?.name}`, art: x.art, href: `#/s/${k}/find=${encodeURIComponent(x.query)}`, find: true, id: k, sug: true } })));
+  const all = [...r.items.map((x) => ({ x })), ...sug, ...within, ...pages.map((p) => ({ p }))];
   const go = (a, el) => { if (!a) return; if (a.p) { onClose(); location.hash = a.p.href.slice(1); } else open(a.x, el?.querySelector('img')); };
   const key = (e) => {
     if (e.key === 'Enter') go(all[at], rows.current[at]);
@@ -40,6 +44,7 @@ export default function Finder({ onClose }) {
           {all.map((a, i) => (
             <button key={a.p ? a.p.href : `${a.x.type}${a.x.id}`} id={`f-${i}`} ref={(el) => { rows.current[i] = el; }} role="option" aria-selected={i === at} tabIndex={-1} className={`${i === at ? 'on' : ''} ${a.p ? 'page-row' : ''}`} onPointerMove={() => at !== i && setAt(i)} onClick={(e) => go(a, e.currentTarget)}>
               {a.x ? <><img src={tmdb(a.x.poster, 'w92')} alt="" /><span><b>{a.x.title}</b><small>{a.x.type === 'tv' ? 'Show' : 'Movie'}{a.x.year ? `, ${a.x.year}` : ''}</small></span></>
+                : a.p.sug ? <>{a.p.art ? <img src={a.p.art} alt="" /> : <span className="finder-noart" />}<span><b>{a.p.name}</b><small>{a.p.sub}</small></span></>
                 : a.p.find ? (() => { const I = STREAM_ICON[a.p.id]; return <span className="find-in"><I size={18} weight="duotone" />Find &ldquo;{word}&rdquo; in {a.p.name}</span>; })()
                 : <span>Go to {a.p.name}</span>}
             </button>

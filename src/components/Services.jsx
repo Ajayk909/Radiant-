@@ -1,4 +1,4 @@
-import { Binoculars, Broom, CaretLeft, ChartBar, ClosedCaptioning, FileZip, MusicNotes, Recycle, ShieldCheck, HandWaving, Waveform, Lock, EnvelopeSimple, Tag, FlowerLotus, GameController, Joystick, HardDrive, Thermometer, WarningCircle } from '@phosphor-icons/react';
+import { BookOpenText, Binoculars, Broom, CaretLeft, ChartBar, ClosedCaptioning, FileZip, MusicNotes, Recycle, ShieldCheck, HandWaving, Waveform, Lock, EnvelopeSimple, Tag, FlowerLotus, GameController, Joystick, HardDrive, Thermometer, WarningCircle } from '@phosphor-icons/react';
 import { siPlex, siJellyfin, siRadarr, siSonarr, siQbittorrent, siNtfy, siAuthelia } from 'simple-icons';
 import { fmtBytes } from '../api.js';
 import { useData } from '../lib/data.js';
@@ -9,12 +9,12 @@ const LINKS = [['seerr', 'radarr'], ['seerr', 'sonarr'], ['radarr', 'prowlarr'],
 const JOB = { seerr: 'Takes requests', radarr: 'Manages movies', sonarr: 'Shows and anime', lidarr: 'Manages music', prowlarr: 'Searches indexers', flaresolverr: 'Gets past site checks', qbittorrent: 'Downloads', plex: 'Plays it', jellyfin: 'Plays it', navidrome: 'Streams music',
   bazarr: 'Finds subtitles for movies and shows', cleanuparr: 'Removes stalled, slow and fake downloads', unpackerr: 'Extracts archived downloads', recyclarr: 'Keeps quality settings sensible each night', tautulli: 'Counts what gets watched in Plex', ntfy: 'Sends alerts to your phone',
   authelia: 'Asks for your password and code before admin apps open', wizarr: 'Sends watch-only invites for Plex and Jellyfin', beets: 'Tags and files music Radiant downloads',
-  shoko: 'Recognises anime episodes for Plex and Jellyfin', romm: 'Your ROMs, with covers and play in the browser', gamevault: 'Your PC games library', scrutiny: 'Watches disk health and temperature' };
+  shoko: 'Recognises anime episodes for Plex and Jellyfin', romm: 'Your ROMs, with covers and play in the browser', gamevault: 'Your PC games library', scrutiny: 'Watches disk health and temperature', kavita: 'Reads your manga, manhwa and books, with its own reader' };
 const HELPERS = ['bazarr', 'cleanuparr', 'unpackerr', 'recyclarr', 'tautulli', 'ntfy'];
-const EXTRAS = ['authelia', 'wizarr', 'beets', 'shoko', 'romm', 'gamevault', 'scrutiny'];
+const EXTRAS = ['kavita', 'authelia', 'wizarr', 'beets', 'shoko', 'romm', 'gamevault', 'scrutiny'];
 const LOGO = { plex: siPlex, jellyfin: siJellyfin, radarr: siRadarr, sonarr: siSonarr, qbittorrent: siQbittorrent, ntfy: siNtfy, authelia: siAuthelia };
 const GLYPH = { seerr: HandWaving, prowlarr: Binoculars, flaresolverr: ShieldCheck, lidarr: MusicNotes, navidrome: Waveform, bazarr: ClosedCaptioning, cleanuparr: Broom, unpackerr: FileZip, recyclarr: Recycle, tautulli: ChartBar,
-  wizarr: EnvelopeSimple, beets: Tag, shoko: FlowerLotus, romm: Joystick, gamevault: GameController, scrutiny: HardDrive };
+  wizarr: EnvelopeSimple, beets: Tag, shoko: FlowerLotus, romm: Joystick, gamevault: GameController, scrutiny: HardDrive, kavita: BookOpenText };
 // Admin apps open through the sign-in gateway; everything else at this PC's address
 const hrefOf = (s) => (s.href || (s.port ? `${location.protocol}//${location.hostname}:${s.port}${s.path}` : undefined));
 const hoursAs = (h) => (h == null ? null : h < 48 ? `${h} hours on` : h < 24 * 400 ? `${Math.round(h / 24)} days on` : `${(h / 8766).toFixed(1)} years on`);
@@ -28,7 +28,7 @@ function Disks() {
     <section className="block">
       <div className="block-head"><h2>Disks</h2><span className="soft">{data?.collector ? `Checked ${new Date(data.collector).toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}` : 'Checked every 15 minutes'}</span></div>
       {!data ? <ul className="disks"><li className="disk tile bone" /></ul>
-        : !data.disks.length ? <div className="note">{data.ok ? 'Scrutiny hasn’t received a disk check yet. The "Media Stack - Disk health" task sends one every 15 minutes.' : 'Scrutiny isn’t answering.'}</div>
+        : !data.disks.length ? <div className="note">{data.ok ? 'Scrutiny hasn’t received a disk check yet. The "Radiant - Disk health" task sends one every 15 minutes.' : 'Scrutiny isn’t answering.'}</div>
         : (
           <ul className="disks">{data.disks.map((d, i) => {
             const hot = d.temp != null && d.temp >= 60;

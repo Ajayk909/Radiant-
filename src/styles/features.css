@@ -123,17 +123,17 @@
 .cat-sum small { color: var(--ink-3); justify-self: end; }
 
 .ixf { padding: clamp(18px, 2.6vw, 30px); border-radius: 30px; margin-bottom: 8px; animation: rise .45s var(--out) both; }
-.rail { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; position: relative; }
-.rail li { position: relative; display: grid; gap: 2px; padding-top: 42px; color: var(--ink-3); }
-.rail li::before { content: ''; position: absolute; top: 15px; left: 34px; right: -8px; height: 3px; border-radius: 3px; background: var(--hair); }
-.rail li:last-child::before { display: none; }
-.rail li.past::before { background: linear-gradient(90deg, var(--a), var(--b)); }
-.rail .dot { position: absolute; top: 0; left: 0; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; font-size: 14px; font-weight: 700; background: var(--tile-2); box-shadow: var(--edge), 0 0 0 1px var(--hair); color: var(--ink-3); transition: background-color .4s, color .4s; }
-.rail li.past .dot { color: var(--on); background: linear-gradient(110deg, var(--a), var(--b)); box-shadow: none; }
-.rail li.now .dot { color: var(--acc); box-shadow: 0 0 0 3px rgb(var(--glow) / .35); animation: halo 1.6s ease-in-out infinite; }
-.rail li.now, .rail li.past { color: var(--ink); }
-.rail b { font-weight: 660; font-size: 15px; }
-.rail small { font-size: 12.5px; color: var(--ink-3); line-height: 1.3; }
+.ix-rail { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; position: relative; }
+.ix-rail li { position: relative; display: grid; gap: 2px; padding-top: 42px; color: var(--ink-3); }
+.ix-rail li::before { content: ''; position: absolute; top: 15px; left: 34px; right: -8px; height: 3px; border-radius: 3px; background: var(--hair); }
+.ix-rail li:last-child::before { display: none; }
+.ix-rail li.past::before { background: linear-gradient(90deg, var(--a), var(--b)); }
+.ix-rail .dot { position: absolute; top: 0; left: 0; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; font-size: 14px; font-weight: 700; background: var(--tile-2); box-shadow: var(--edge), 0 0 0 1px var(--hair); color: var(--ink-3); transition: background-color .4s, color .4s; }
+.ix-rail li.past .dot { color: var(--on); background: linear-gradient(110deg, var(--a), var(--b)); box-shadow: none; }
+.ix-rail li.now .dot { color: var(--acc); box-shadow: 0 0 0 3px rgb(var(--glow) / .35); animation: halo 1.6s ease-in-out infinite; }
+.ix-rail li.now, .ix-rail li.past { color: var(--ink); }
+.ix-rail b { font-weight: 660; font-size: 15px; }
+.ix-rail small { font-size: 12.5px; color: var(--ink-3); line-height: 1.3; }
 @keyframes halo { 50% { box-shadow: 0 0 0 7px rgb(var(--glow) / .1); } }
 .ixf-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 22px 0 12px; padding-top: 16px; border-top: 1px solid var(--hair); }
 .ixf-line p { display: flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -201,9 +201,9 @@
 }
 @media (max-width: 760px) {
   .cat-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rail { grid-template-columns: 1fr; gap: 12px; }
-  .rail li { padding: 0 0 0 46px; min-height: 32px; }
-  .rail li::before { top: 34px; bottom: -12px; left: 15px; right: auto; width: 3px; height: auto; }
+  .ix-rail { grid-template-columns: 1fr; gap: 12px; }
+  .ix-rail li { padding: 0 0 0 46px; min-height: 32px; }
+  .ix-rail li::before { top: 34px; bottom: -12px; left: 15px; right: auto; width: 3px; height: auto; }
   .board { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .game { grid-template-columns: 46px minmax(0, 1fr); }
   .game-ic { width: 46px; height: 46px; }

@@ -5,7 +5,7 @@ import { useApp } from '../App.jsx';
 import { stale, useData } from '../lib/data.js';
 import { VpnBanner } from './Releases.jsx';
 
-const CATS = { movies: 'Movies', music: 'Music', anime: 'Anime', games: 'Games' };
+const CATS = { movies: 'Movies', music: 'Music', anime: 'Anime', games: 'Games', books: 'Books', manga: 'Manga & manhwa' };
 const STAGES = [['finding', 'Finding', 'Public sites in Prowlarr’s catalog'], ['adding', 'Adding', 'Into Prowlarr, sync paused'], ['testing', 'Testing', 'Does each one answer?'],
   ['benchmarking', 'Benchmarking', 'Real searches, timed'], ['choosing', 'Choosing', 'The best few per category']];
 const ago = (t) => { if (!t) return 'never'; const m = (Date.now() - t) / 6e4; return m < 1 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440) === 1 ? '1 day' : `${Math.round(m / 1440)} days`} ago`; };
@@ -54,7 +54,7 @@ export function Finder({ st }) {
   const elapsed = st.started ? Math.round(((st.done?.at || now) - st.started) / 1000) : 0;
   return (
     <section className="ixf glass" aria-label="Indexer finder progress">
-      <ol className="rail">
+      <ol className="ix-rail">
         {STAGES.map(([k, l, d], i) => (
           <li key={k} className={i < at ? 'past' : i === at && st.running ? 'now' : ''} aria-current={i === at && st.running ? 'step' : undefined}>
             <span className="dot">{i < at ? <Check size={14} weight="bold" /> : i + 1}</span><b>{l}</b><small>{d}</small>
@@ -153,7 +153,7 @@ export default function Indexers() {
           <h1>Indexers</h1>
           <button className="btn lit" onClick={find} disabled={running || starting}><MagnifyingGlass size={19} weight="bold" />{running ? 'Finding the best indexers' : 'Find the best indexers for me'}</button>
         </div>
-        <p className="lede">The sites Radiant and your apps search. The finder tries every public site in Prowlarr&rsquo;s catalog, times real searches, and keeps the best four or so for each of Movies, Music, Anime and Games, plus a strong specialist where there is one. It never touches the ones you added yourself.</p>
+        <p className="lede">The sites Radiant and your apps search. The finder tries every public site in Prowlarr&rsquo;s catalog, times real searches, and keeps the best four or so for each of Movies, Music, Anime, Games, Books and Manga &amp; manhwa, plus a strong specialist where there is one. It never touches the ones you added yourself.</p>
       </header>
       <VpnBanner />
       <dl className="cat-sum">{Object.entries(CATS).map(([k, l]) => <div key={k} className={`cat-${k}`}><dt><i />{l}</dt><dd className="num">{picks[k] ?? '–'}</dd><small>{picks[k] === 1 ? 'indexer' : 'indexers'}</small></div>)}</dl>

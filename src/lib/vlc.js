@@ -6,7 +6,7 @@ export const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacI
 export const android = /Android/i.test(ua);
 export const phone = ios || android;
 
-export const vlcLinks = (files, title) => api('/vlc', { method: 'POST', body: { title, files: files.map((f) => ({ file: f.file, label: f.label })) } });
+export const vlcLinks = (files, title) => api('/vlc', { method: 'POST', body: { title, origin: location.origin, files: files.map((f) => ({ file: f.file, label: f.label })) } });
 
 export const playlist = (links) => `#EXTM3U\n${links.map((l) => `#EXTINF:-1,${l.label.replace(/[\r\n]+/g, ' ')}\n${l.url}`).join('\n')}\n`;
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Radiant';

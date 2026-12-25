@@ -72,15 +72,16 @@ export default function jellyfin({ log = console.log } = {}) {
     await fs.writeFile(TOKENS, JSON.stringify(keep)).catch(() => {});
   }
 
-  // ---- Shared accounts stay watch-only, whatever was clicked in Jellyfin ----
-  async function enforce() {
+  // ---- Shared accounts stay watch-only, whatever was clicked in Jellyfin; downloads only for shares that allow them ----
+  async function enforce(downloaders = new Set()) {
     if (!ok()) return 0;
     let n = 0;
     for (const u of await jf('/Users')) {
       const p = u.Policy || {};
       if (p.IsAdministrator || u.Name === 'radiant-player') continue;
-      if (p.EnableContentDownloading || p.EnableSyncTranscoding || p.EnableMediaConversion || p.EnableContentDeletion || p.EnableLiveTvManagement) {
-        await jf(`/Users/${u.Id}/Policy`, { method: 'POST', body: { ...p, EnableContentDownloading: false, EnableSyncTranscoding: false, EnableMediaConversion: false, EnableContentDeletion: false, EnableLiveTvManagement: false } });
+      const dl = downloaders.has(u.Name);
+      if (!!p.EnableContentDownloading !== dl || p.EnableSyncTranscoding || p.EnableMediaConversion || p.EnableContentDeletion || p.EnableLiveTvManagement) {
+        await jf(`/Users/${u.Id}/Policy`, { method: 'POST', body: { ...p, EnableContentDownloading: dl, EnableSyncTranscoding: false, EnableMediaConversion: false, EnableContentDeletion: false, EnableLiveTvManagement: false } });
         n++;
       }
     }
@@ -94,5 +95,38 @@ export default function jellyfin({ log = console.log } = {}) {
   const refresh = () => jf('/Library/Refresh', { method: 'POST' });
   const users = () => jf('/Users');
 
-  return { ok, itemFor, linkToken, sweep, enforce, deleteUser, refresh, users };
+  // ---- Watching in a browser: Jellyfin turns any file into a stream phones can play (HLS, H.264 + AAC) ----
+  async function sources(id) {
+    const d = await jf(`/Items/${id}/PlaybackInfo`, { method: 'POST', body: {} });
+    return d?.MediaSources?.[0] || null;
+  }
+  // Where the intro and the credits are, in seconds: Jellyfin's media segments (the Intro Skipper plugin
+  // makes these) first, then the episode's chapter names ("Opening", "OP", "Ending", "ED", "Credits")
+  const segMemo = new Map();
+  async function segments(id) {
+    if (segMemo.has(id)) return segMemo.get(id);
+    const T = (t) => (Number(t) || 0) / 1e7, out = { intro: null, outro: null, from: null };
+    const seg = await jf(`/MediaSegments/${id}?includeSegmentTypes=Intro&includeSegmentTypes=Outro&includeSegmentTypes=Preview`).catch(() => null);
+    for (const x of seg?.Items || []) {
+      const span = [T(x.StartTicks), T(x.EndTicks)];
+      if (x.Type === 'Intro' && !out.intro && span[1] - span[0] > 10) { out.intro = span; out.from = 'Jellyfin'; }
+      if ((x.Type === 'Outro' || x.Type === 'Preview') && span[1] - span[0] > 10) out.outro = out.outro ? [Math.min(out.outro[0], span[0]), Math.max(out.outro[1], span[1])] : span;
+    }
+    if (!out.intro || !out.outro) {
+      const it = (await jf(`/Items?Ids=${id}&Fields=Chapters&EnableImages=false`).catch(() => null))?.Items?.[0];
+      const ch = (it?.Chapters || []).map((c) => ({ at: T(c.StartPositionTicks), name: String(c.Name || '').trim() })).sort((a, b) => a.at - b.at);
+      const end = (i) => (ch[i + 1] ? ch[i + 1].at : it?.RunTimeTicks ? T(it.RunTimeTicks) : null);
+      ch.forEach((c, i) => {
+        if (!out.intro && /^(op|opening|intro|introduction|main title|opening song|opening credits)\b/i.test(c.name) && end(i) && end(i) - c.at > 15 && end(i) - c.at < 240) { out.intro = [c.at, end(i)]; out.from ||= 'chapters'; }
+        if (!out.outro && /^(ed|ending|end credits|credits|outro|ending song|ending credits)\b/i.test(c.name) && c.at > 60) { out.outro = [c.at, end(i) || c.at + 90]; out.from ||= 'chapters'; }
+      });
+    }
+    if (segMemo.size > 2000) segMemo.clear();
+    segMemo.set(id, out);
+    return out;
+  }
+  // One request to Jellyfin with a player token, for the HLS proxy. The token never goes to the browser.
+  const raw = (p, token, signal, extra = {}) => fetch(J.url + p, { headers: { ...extra, Authorization: auth(token) }, signal });
+
+  return { ok, itemFor, linkToken, sweep, enforce, deleteUser, refresh, users, sources, raw, segments };
 }

@@ -23,6 +23,14 @@ function Look() {
   return (
     <>
       <h2>Look</h2>
+      <div className="looks" role="group" aria-label="Look">
+        {[['plum', 'Neon Plum', 'Glowing pink and violet, with a side panel'], ['noir', 'Noir', 'Cinematic indigo, big bold titles'], ['classic', 'Classic', 'The original Radiant, light or dark']].map(([k, l, h]) => (
+          <button key={k} className={`look-card l-${k} ${p.look === k ? 'on' : ''}`} aria-pressed={p.look === k} onClick={() => setPref('look', k)}>
+            <span className="look-art" aria-hidden="true"><i className="la-rail" /><i className="la-hero" /><i className="la-title" /><i className="la-btn" /><i className="la-strip" /></span>
+            <b>{l}{p.look === k && <Check size={15} weight="bold" />}</b><small>{h}</small>
+          </button>))}
+      </div>
+      {p.look === 'classic' && <>
       <div className="themes" role="group" aria-label="Theme">
         {[['blush', 'Blush', 'Light, pink and pearly', SunHorizon], ['night', 'Rosé night', 'Dark, for evenings', MoonStars], ['auto', 'Match Windows', 'Changes with your PC', CircleHalf]].map(([k, l, h, I]) => (
           <button key={k} className={`theme t-${k} ${p.theme === k ? 'on' : ''}`} aria-pressed={p.theme === k} onClick={() => setPref('theme', k)}>
@@ -32,6 +40,7 @@ function Look() {
       <Line label="Colour" hint="Used for buttons, progress and what's selected.">
         <div className="dots" role="group" aria-label="Colour">{[['rose', 'Rose'], ['coral', 'Coral'], ['orchid', 'Orchid'], ['sky', 'Sky']].map(([k, l]) => <button key={k} className={`c-${k}`} aria-label={l} title={l} aria-pressed={p.accent === k} onClick={() => setPref('accent', k)}>{p.accent === k && <Check size={16} weight="bold" />}</button>)}</div>
       </Line>
+      </>}
       <Line label="Glass" hint="Solid is the lightest on an older PC."><Seg label="Glass" v={p.glass} set={(v) => setPref('glass', v)} opts={[['clear', 'Clear'], ['soft', 'Soft'], ['solid', 'Solid']]} /></Line>
       <Line label="Poster size"><Seg label="Poster size" v={p.cards} set={(v) => setPref('cards', v)} opts={[['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]} /></Line>
       <Switch on={p.calm} set={(v) => setPref('calm', v)} label="Calm mode" hint="Turns off animation and moving light." />
@@ -59,7 +68,7 @@ function Playback() {
         <button className={`player ${!p.player ? 'usual' : ''}`} aria-pressed={!p.player} onClick={() => setPref('player', null)}><span className="face"><Question size={30} weight="duotone" /></span><b>Ask me</b><small>Every time</small>{!p.player && <Check size={15} weight="bold" />}</button>
         {players.map((x) => <button key={x.id} className={`player ${p.player === x.id ? 'usual' : ''}`} aria-pressed={p.player === x.id} onClick={() => setPref('player', x.id)}><span className="face">{x.face}</span><b>{x.name}</b><small>{x.hint}</small>{p.player === x.id && <Check size={15} weight="bold" />}</button>)}
       </div>
-      {!pc && <p className="tip"><PlayCircle size={22} weight="duotone" />Open Radiant in the Media Stack desktop app to use VLC, mpv and the other players on your PC.</p>}
+      {!pc && <p className="tip"><PlayCircle size={22} weight="duotone" />Open Radiant's Windows app to use VLC, mpv and the other players on your PC.</p>}
       <Line label="Music visual" hint="What moves with the beat in the audio player."><Seg label="Music visual" v={p.visual} set={(v) => setPref('visual', v)} opts={VISUALS} /></Line>
     </>
   );
@@ -67,7 +76,7 @@ function Playback() {
 const MB = 1048576, SPEED = [[0, 'No limit'], [MB / 2, '0.5 MB/s'], [MB, '1 MB/s'], [2 * MB, '2 MB/s'], [5 * MB, '5 MB/s'], [10 * MB, '10 MB/s'], [25 * MB, '25 MB/s'], [50 * MB, '50 MB/s']];
 const fit = (opts, v) => (opts.some(([k]) => k === v) ? opts : [...opts, [v, `${fmtBytes(v)}/s`]].sort((a, b) => a[0] - b[0]));
 function Down() {
-  const { say } = useApp(), { data: ix } = useData('/indexers', { maxAge: 60000 }), { data: l, error } = useData('/limits'), { data: r, error: rErr } = useData('/remux'), [busy, setBusy] = useState(false);
+  const { say } = useApp(), { data: ix } = useData('/indexers', { maxAge: 60000 }), { data: l, error } = useData('/limits'), { data: r, error: rErr } = useData('/remux'), { data: an } = useData('/autonext'), [busy, setBusy] = useState(false);
   const set = async (path, body) => { setBusy(true); try { put(path, await api(path, { method: 'POST', body })); } catch (e) { say('err', e.message); } setBusy(false); };
   return (
     <>
@@ -81,6 +90,7 @@ function Down() {
           <Switch on={l.seed} disabled={busy} set={(seed) => set('/limits', { seed })} label="Keep sharing after a download" hint="When off, sharing stops once you've given back as much as you took." />
         </>
       )}
+      {an && <Switch on={an.on} disabled={busy} set={(on) => set('/autonext', { on })} label="Get the next episodes while I watch" hint={`Halfway through an episode, Sonarr fetches the next ${an.ahead || 2} if they're out and not on the PC. Skipped when the drive has under 10 GB free.`} />}
       {r && <Switch on={r.allowed} disabled={busy} set={(allowed) => set('/remux', { allowed })} label="Allow Remux files" hint="Full Blu-ray copies, often 40 to 80 GB each. Turn this off to save space." />}
       {rErr && !r && <div className="note">{rErr}</div>}
     </>

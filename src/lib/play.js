@@ -1,10 +1,12 @@
-// Where something can be played. In the Media Stack desktop app, window.radiantPC opens players on this PC.
+// Where something can be played. In Radiant's Windows app, window.radiantPC opens players on this PC.
 import { useSyncExternalStore } from 'react';
 export const pc = window.radiantPC || null;
 let found = null;
 export const pcPlayers = () => (pc ? (found ??= pc.players().catch(() => { found = null; return []; })) : Promise.resolve([]));
 export const isAudio = (f) => /\.(mp3|flac|m4a|m4b|aac|ogg|opus|wav|wma|aiff?)$/i.test(f);
 export const streamUrl = (f) => `/api/stream?file=${encodeURIComponent(f)}`;
+// A browser that plays HLS itself (Safari on iPhone, iPad and Mac; Chrome and Edge on Android) gets Jellyfin's converted stream
+export const hlsOk = () => !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
 export const webApp = (port, path = '/') => `${location.protocol}//${location.hostname}:${port}${path}`;
 
 // "Jump back in": the last things you played, kept in this browser.

@@ -1,4 +1,4 @@
-// Finds, scores and looks after public indexers for Movies, Music, Anime and Games.
+// Finds, scores and looks after public indexers for Movies, Music, Anime, Games, Books and Manga/manhwa.
 // Candidates come only from Prowlarr's own catalog (/indexer/schema): nothing is scraped or made up.
 // Indexers Radiant adds carry the tag "radiant-auto". Anything without it was added by hand and is never changed or removed.
 import fs from 'node:fs/promises';
@@ -11,8 +11,10 @@ export const CATEGORIES = {
   music: { name: 'Music', search: [3000], queries: ['Daft Punk', 'Pink Floyd', 'Taylor Swift'] },
   anime: { name: 'Anime', search: [5070], queries: ['One Piece', 'Attack on Titan', 'Frieren'] },
   games: { name: 'Games', search: [4050, 1000], queries: ['Cyberpunk 2077', 'Elden Ring', 'Minecraft'] },
+  books: { name: 'Books', search: [7000], queries: ['Atomic Habits', 'Project Hail Mary', 'Fourth Wing'] },
+  manga: { name: 'Manga & manhwa', search: [7000, 7030], queries: ['Solo Leveling', 'One Piece', 'Omniscient Reader'] },
 };
-const KEEP_PER_CATEGORY = 4, MAX_AUTO = 12, MIN_SCORE = 35, RUNS = 2, SEARCH_TIMEOUT = 25000, PARALLEL = 5;
+const KEEP_PER_CATEGORY = 4, MAX_AUTO = 16, MIN_SCORE = 35, RUNS = 2, SEARCH_TIMEOUT = 25000, PARALLEL = 5;
 const ADULT = /hentai|sukebei|xxx|porn|gay-torrents|adult/i;
 const CLOUDFLARE = /cloudflare|challenge|captcha|flaresolverr|403|forbidden|ddos|blocked/i;
 
@@ -25,6 +27,9 @@ export function coverage(x) {
   if (has((i) => (i >= 3000 && i < 3030) || (i >= 3040 && i < 4000))) out.push('music');
   if (has((i) => i === 5070) || isAnimeSite(x)) out.push('anime');
   if (has((i) => i === 4050 || (i >= 1000 && i < 2000))) out.push('games');
+  if (has((i) => i >= 7000 && i < 8000) && !isAnimeOnly(x)) out.push('books');
+  // Manga, manhwa and comics: anime sites with a literature section (Nyaa and friends), or any site with a comics category
+  if (has((i) => i === 7030) || (isAnimeSite(x) && has((i) => i >= 7000 && i < 8000))) out.push('manga');
   return out;
 }
 const isAnimeOnly = (x) => isAnimeSite(x) && !/1337x|kickass|piratebay|limetorrents|torrentdownload|knaben|uindex|magnetissimo|extratorrent|postman|torrentbyte/i.test(x.definitionName || '');

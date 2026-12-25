@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      VERSION: 2.2.${{ github.run_number }}
+      VERSION: 2.4.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

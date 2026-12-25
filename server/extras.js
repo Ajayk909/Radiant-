@@ -128,13 +128,18 @@ export default function extras({ cfg, call, qbit, notify, log = console.log }) {
     for (const id of ['top_movies', 'top_tv']) for (const r of (stats.find((s) => s.stat_id === id)?.rows || [])) top.push({ key: String(r.rating_key || r.grandparent_rating_key), type: id === 'top_tv' ? 'tv' : 'movie', title: r.title, plays: r.total_plays, sub: `${r.total_plays} play${r.total_plays === 1 ? '' : 's'}` });
     top.sort((a, b) => b.plays - a.plays);
     for (const x of [...recent, ...top]) x.id = await toTmdb(x.key);
+    // Pictures: the wide background from your library (Radarr/Sonarr), else Plex's own artwork through Tautulli
+    const [movies, series] = await Promise.all([call('radarr', '/api/v3/movie').catch(() => []), call('sonarr', '/api/v3/series').catch(() => [])]);
+    const fan = (x) => x.images?.find((i) => i.coverType === 'fanart')?.remoteUrl || null;
+    const wide = new Map([...movies.map((m) => [`movie:${m.tmdbId}`, fan(m)]), ...series.map((t) => [`tv:${t.tmdbId}`, fan(t)])]);
+    for (const x of [...recent, ...top]) x.art = (x.id && wide.get(`${x.type}:${x.id}`)) || `/api/watched/art?key=${x.key}`;
     return { recent, top: top.slice(0, 12) };
   }
   async function watchedArt(req, res) {
     const key = String(req.query.key || '');
     if (!/^\d{1,10}$/.test(key)) return res.status(400).end();
     const u = new URL(cfg.tautulli.url + '/api/v2');
-    for (const [k, v] of Object.entries({ apikey: cfg.tautulli.key, cmd: 'pms_image_proxy', rating_key: key, width: 300, height: 450, fallback: 'poster' })) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ apikey: cfg.tautulli.key, cmd: 'pms_image_proxy', img: `/library/metadata/${key}/art`, rating_key: key, width: 780, height: 439, fallback: 'art' })) u.searchParams.set(k, v);
     const r = await fetch(u, { signal: AbortSignal.timeout(15000) }).catch(() => null);
     if (!r?.ok) return res.status(404).end();
     res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg'); res.set('Cache-Control', 'private, max-age=86400');

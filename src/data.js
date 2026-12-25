@@ -63,9 +63,15 @@ export const STREAMS = [
     moods: [
       { id: 'novels', name: 'Novels', note: 'Literary fiction', query: 'novel' },
       { id: 'manga', name: 'Manga', note: 'Volumes and series', query: 'manga' },
+      { id: 'manhwa', name: 'Manhwa', note: 'Korean comics and webtoons', query: 'manhwa' },
+      { id: 'lightnovel', name: 'Light novels', note: 'Japanese and Korean novels', query: 'light novel' },
       { id: 'learn', name: 'Learn', note: 'Non-fiction', query: 'guide' },
       { id: 'classics', name: 'Classics', note: 'The canon', query: 'classics' },
     ] },
 ];
 export const streamById = (id) => STREAMS.find((s) => s.id === id);
 export const PRIMARY = STREAMS.filter((s) => s.primary), SECONDARY = STREAMS.filter((s) => !s.primary);
+
+// TMDB genre ids, for the Noir hero's "action, thriller" line (movie and TV ids together)
+export const GENRES = { 28: 'action', 12: 'adventure', 16: 'animation', 35: 'comedy', 80: 'crime', 99: 'documentary', 18: 'drama', 10751: 'family', 14: 'fantasy', 36: 'history',
+  27: 'horror', 10402: 'music', 9648: 'mystery', 10749: 'romance', 878: 'sci-fi', 53: 'thriller', 10752: 'war', 37: 'western', 10759: 'action', 10765: 'sci-fi', 10768: 'war', 10762: 'kids', 10764: 'reality', 10767: 'talk', 10766: 'soap', 10763: 'news' };

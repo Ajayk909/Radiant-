@@ -1,4 +1,4 @@
-// Radiant backend: serves the app and talks to the Media Stack services.
+// Radiant backend: serves the app and talks to the stack's services (Radarr, Sonarr, Jellyfin, Plex and the rest).
 // API keys stay here on the server; the browser never sees them.
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -10,6 +10,14 @@ import { fileURLToPath } from 'node:url';
 import * as mock from './mock.js';
 import * as updater from './updater.js';
 import * as media from './media.js';
+import * as books from './books.js';
+import * as recs from './recs.js';
+import drop from './drop.js';
+import * as eps from './episodes.js';
+import * as best from './bestpick.js';
+import * as watch from './watch.js';
+import * as people from './people.js';
+import { lyrics as lyricsOf } from './lyrics.js';
 import titles from './titles.js';
 import indexerKit, { CATEGORIES as IX_CATS } from './indexers.js';
 import extrasKit, { trust } from './extras.js';
@@ -57,6 +65,7 @@ const SERVICES = [
   { id: 'flaresolverr', name: 'FlareSolverr', role: 'Indexer helper', port: 8191, path: '/', health: () => ping(env('FLARESOLVERR_URL', 'http://flaresolverr:8191') + '/') },
   { id: 'lidarr', name: 'Lidarr', role: 'Music', port: 8686, path: '/', health: () => ping(cfg.lidarr.url + '/ping') },
   { id: 'navidrome', name: 'Navidrome', role: 'Music streaming', port: 4533, path: '/', health: () => ping(env('NAVIDROME_URL', 'http://navidrome:4533') + '/ping') },
+  { id: 'kavita', name: 'Kavita', role: 'Manga, manhwa and books', port: 5000, path: '/', health: () => ping(env('KAVITA_URL', 'http://kavita:5000') + '/api/health') },
   { id: 'bazarr', name: 'Bazarr', role: 'Subtitles', port: 6767, path: '/', health: () => ping(cfg.bazarr.url + '/api/system/ping') },
   { id: 'cleanuparr', name: 'Cleanuparr', role: 'Queue cleanup', port: 11011, path: '/', health: () => ping(cfg.cleanuparr.url + '/health') },
   { id: 'tautulli', name: 'Tautulli', role: 'Plex statistics', port: 8181, path: '/', health: () => ping(cfg.tautulli.url + '/status') },
@@ -138,7 +147,7 @@ async function qbitLogin() {
 // ---- app ----
 const app = express();
 app.disable('x-powered-by');
-app.use(compression({ filter: (req, res) => !req.path.startsWith('/api/stream') && !req.path.endsWith('/progress') && compression.filter(req, res) }));
+app.use(compression({ filter: (req, res) => !req.path.startsWith('/api/stream') && !req.path.startsWith('/hls/') && !req.path.startsWith('/play/') && !req.path.startsWith('/api/download') && !req.path.endsWith('/progress') && compression.filter(req, res) }));
 app.use(express.json());
 app.use(cookieParser());
 
@@ -151,7 +160,7 @@ const cookie = (res, user) => res.cookie('radiant', users.issue(user), { httpOnl
 app.get('/api/session', async (req, res) => {
   const u = await users.who(req);
   const guestDoor = onGuestPort(req);
-  res.json({ authed: !!u && (!guestDoor || u.role === 'guest'), role: u?.role || null, name: u?.name || null, libraries: u?.libraries || null, expires: u?.expires || null, configured: !!cfg.password || MOCK, guestDoor, setup: MOCK ? null : await setup.pending().catch(() => null) });
+  res.json({ authed: !!u && (!guestDoor || u.role === 'guest'), role: u?.role || null, name: u?.name || null, libraries: u?.libraries || null, expires: u?.expires || null, downloads: u ? await canDownload(u) : false, configured: !!cfg.password || MOCK, guestDoor, setup: MOCK ? null : await setup.pending().catch(() => null) });
 });
 const attempts = new Map();
 const tooMany = (req) => { const now = Date.now(); const a = (attempts.get(req.ip) || []).filter((t) => now - t < 10 * 60 * 1000); attempts.set(req.ip, a); return a.length >= 10; };
@@ -173,6 +182,31 @@ app.post('/api/join', async (req, res) => {
   catch (e) { missed(req); res.status(e.status || 500).json({ error: e.message }); }
 });
 
+// ---- Requests from friends: one-tap Approve / Decline from the ntfy alert ----
+// The buttons call this link from your phone. It carries a signature, so it works without signing in, for that request only.
+const askSig = (id, ok) => crypto.createHmac('sha256', cfg.secret).update(`ask:${id}:${ok ? 1 : 0}`).digest('base64url').slice(0, 32);
+let ownerOrigin = null; // where you last opened Radiant from; the alert's buttons point there
+const answerBase = () => ownerOrigin || (cfg.tailscale ? `https://${cfg.tailscale}` : env('LAN_IP') ? `http://${env('LAN_IP')}:${env('PORT', '3000')}` : null);
+async function answerAsk(id, ok) {
+  const r = await people.decide(id, ok);
+  if (ok && !r.already && !MOCK) {
+    const body = { mediaType: r.item.type, mediaId: r.item.tmdbId };
+    if (body.mediaType === 'tv') body.seasons = 'all';
+    await call('seerr', '/api/v1/request', { method: 'POST', body }).catch((e) => { console.log('ask approve:', e.message); });
+    forgetLists();
+  }
+  return r;
+}
+app.all('/api/asks/:id([a-f0-9]{10})/answer', async (req, res) => {
+  const ok = req.query.ok === '1', sig = String(req.query.sig || '');
+  const want = askSig(req.params.id, ok);
+  if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return res.status(403).send('This link is not valid.');
+  try {
+    const r = await answerAsk(req.params.id, ok);
+    res.type('text/plain').send(r.already ? `Already ${r.item.status}: ${r.item.title}` : `${ok ? 'Approved' : 'Declined'}: ${r.item.title}`);
+  } catch (e) { res.status(e.status || 500).type('text/plain').send(e.message); }
+});
+
 // Every other API route: signed in, and guests only where GUEST_ROUTES allows. Checked here, on the server.
 app.use('/api', async (req, res, next) => {
   const u = await users.who(req);
@@ -180,6 +214,11 @@ app.use('/api', async (req, res, next) => {
   req.user = u;
   if ((u.role !== 'admin' || onGuestPort(req)) && !guestMay(req.method, req.originalUrl.split('?')[0])) return res.status(403).json({ error: 'Guests can only watch. Ask the owner if you need more.' });
   if (onGuestPort(req) && u.role !== 'guest') return res.status(403).json({ error: 'This address is for guests.' });
+  if (u.role === 'admin') {
+    const proto = String(req.get('x-forwarded-proto') || req.protocol).split(',')[0], host = req.get('host');
+    // Remember the owner's address, preferring the Tailscale one (it works from anywhere)
+    if (host && ((cfg.tailscale && host.startsWith(cfg.tailscale)) || !ownerOrigin || !(cfg.tailscale && ownerOrigin.includes(cfg.tailscale)))) ownerOrigin = `${cfg.tailscale && host.startsWith(cfg.tailscale) ? 'https' : proto}://${host}`;
+  }
   next();
 });
 app.get('/api/me', (req, res) => res.json({ name: req.user.name, role: req.user.role, libraries: req.user.role === 'guest' ? req.user.libraries : Object.keys(LIBRARIES), expires: req.user.expires || null }));
@@ -190,10 +229,100 @@ const guestFile = (req, rel) => {
   const f = String(rel || '').replace(/^\/+/, '');
   return (req.user.libraries || []).some((l) => (FOLDERS[l] || []).some((d) => f.startsWith(d + '/')));
 };
+// Saving a file to your own device: always for you, for a guest only if their share allows it
+const canDownload = async (u) => (u?.role !== 'guest' ? !!u : MOCK ? true : shares.allowsDownloads(u.share).catch(() => false));
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).then((d) => res.json(d)).catch((e) => {
   res.status(e.status || 500).json({ error: e.message || 'Something went wrong.' });
 });
+
+// ---- Each person's own Radiant: progress, continue watching, history ----
+const userKey = (req) => (req.user.role === 'admin' ? 'owner' : req.user.id);
+app.get('/api/progress', wrap(async (req) => people.placeOf(userKey(req), String(req.query.file || ''))));
+app.post('/api/progress', wrap(async (req) => {
+  if (req.user.role === 'guest' && !MOCK && !guestFile(req, req.body?.file)) throw new HttpError(403, 'Not one of your files.');
+  const b = req.body || {}, out = await people.progress(userKey(req), b);
+  // Halfway through an episode: make sure the next ones are coming
+  const se = /\bS(\d{1,2})[ ._-]?E(\d{1,4})\b/i.exec(`${b.label || ''} ${path.basename(String(b.file || ''))}`);
+  if (b.type === 'tv' && Number(b.id) && se && b.dur > 0 && b.at / b.dur >= 0.5) autoNext(Number(b.id), Number(se[1]), Number(se[2])).catch((e) => console.log('auto next:', e.message));
+  return out;
+}));
+
+// ---- Next episodes, fetched while you watch ----
+// Sonarr monitors and searches the next aired episodes that aren't on the PC yet (with your quality settings).
+const AUTO_FILE = path.join(env('DATA_DIR', '/data'), 'autonext.json');
+let autoCfg = null;
+const autoLoad = async () => (autoCfg ??= await fs.readFile(AUTO_FILE, 'utf8').then(JSON.parse).catch(() => ({ on: true, ahead: 2 })));
+const autoAsked = new Map(); // "tmdb:s:e" -> when; each episode asks once a day at most
+async function autoNext(tmdbId, season, episode) {
+  const c = await autoLoad();
+  if (!c.on || MOCK) return;
+  const k = `${tmdbId}:${season}:${episode}`;
+  if (Date.now() - (autoAsked.get(k) || 0) < 24 * 3600e3) return;
+  autoAsked.set(k, Date.now());
+  const all = await call('sonarr', '/api/v3/series');
+  let ser = all.find((x) => x.tmdbId === tmdbId);
+  if (!ser) { const tvdbId = (await call('seerr', `/api/v1/tv/${tmdbId}`).catch(() => null))?.externalIds?.tvdbId; ser = tvdbId && all.find((x) => x.tvdbId === tvdbId); }
+  if (!ser) return;
+  const list = (await call('sonarr', '/api/v3/episode', { query: { seriesId: ser.id } })).filter((e) => e.seasonNumber > 0).sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);
+  const at = list.findIndex((e) => e.seasonNumber === season && e.episodeNumber === episode);
+  if (at < 0) return;
+  const want = list.slice(at + 1, at + 1 + (c.ahead || 2)).filter((e) => !e.hasFile && e.airDateUtc && new Date(e.airDateUtc) < Date.now());
+  if (!want.length) return;
+  const free = (await qbit('/api/v2/sync/maindata?rid=0').catch(() => null))?.server_state?.free_space_on_disk;
+  const tag = want.map((e) => `S${String(e.seasonNumber).padStart(2, '0')}E${String(e.episodeNumber).padStart(2, '0')}`).join(', ');
+  if (free != null && free < 10 * 1024 ** 3) {
+    await notes.notify({ title: '⏭️ Next episodes not fetched', message: `${ser.title} ${tag}: under 10 GB free on the download drive.`, tags: ['warning'], kind: 'disk' }).catch(() => {});
+    return;
+  }
+  await call('sonarr', '/api/v3/episode/monitor', { method: 'PUT', body: { episodeIds: want.map((e) => e.id), monitored: true } });
+  await call('sonarr', '/api/v3/command', { method: 'POST', body: { name: 'EpisodeSearch', episodeIds: want.map((e) => e.id) } });
+  await notes.notify({ title: '⏭️ Getting the next episodes', message: `${ser.title}: ${tag}`, tags: ['fast_forward'], kind: 'download' }).catch(() => {});
+}
+app.get('/api/bestpick', wrap(async (req) => best.prefs(String(req.query.stream || 'movies'))));
+app.delete('/api/bestpick', wrap(async () => { await best.forget(); return { ok: true }; }));
+app.get('/api/autonext', wrap(async () => autoLoad()));
+app.post('/api/autonext', wrap(async (req) => {
+  const c = await autoLoad();
+  if (typeof req.body?.on === 'boolean') c.on = req.body.on;
+  if ([1, 2, 3, 5].includes(Number(req.body?.ahead))) c.ahead = Number(req.body.ahead);
+  await fs.mkdir(path.dirname(AUTO_FILE), { recursive: true }); await fs.writeFile(AUTO_FILE, JSON.stringify(c));
+  return c;
+}));
+app.get('/api/profile', wrap(async (req) => ({ ...(await people.profile(userKey(req))), asks: await people.asks(userKey(req)) })));
+app.post('/api/profile/forget', wrap(async (req) => people.forgetItem(userKey(req), String(req.body?.file || ''))));
+
+// ---- Asking for a title ----
+app.get('/api/asks/search', wrap(async (req) => {
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  if (q.length < 2) return [];
+  if (MOCK) return mock.discover('movies').filter((x) => x.title.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
+  const d = await call('seerr', '/api/v1/search', { query: { query: q, page: 1 } });
+  return d.results.filter((r) => r.mediaType === 'movie' || r.mediaType === 'tv').map(tmdbItem).slice(0, 18)
+    .map((x) => ({ id: x.id, type: x.type, title: x.title, year: x.year, poster: x.poster, overview: x.overview, status: x.status }));
+}));
+app.get('/api/asks', wrap(async (req) => (req.user.role === 'admin' ? people.asks() : people.asks(userKey(req)))));
+app.post('/api/asks', wrap(async (req) => {
+  const r = await people.ask(userKey(req), req.user.name, req.body || {});
+  if (r.fresh && req.user.role === 'guest') {
+    const base = answerBase(), id = r.item.id;
+    const link = (ok) => `${base}/api/asks/${id}/answer?ok=${ok ? 1 : 0}&sig=${askSig(id, ok)}`;
+    await notes.notify({
+      title: `🙋 ${req.user.name} asked for ${r.item.title}${r.item.year ? ` (${r.item.year})` : ''}`,
+      message: `${r.item.type === 'tv' ? 'Show' : 'Movie'} request. Approve sends it to Seerr to download.`, tags: ['raising_hand'], kind: 'request',
+      actions: base ? [{ action: 'http', label: 'Approve', url: link(true), method: 'POST', clear: true }, { action: 'http', label: 'Decline', url: link(false), method: 'POST', clear: true }] : undefined,
+    }).catch(() => {});
+  }
+  return r.item;
+}));
+app.delete('/api/asks/:id([a-f0-9]{10})', wrap(async (req) => people.cancel(userKey(req), req.params.id)));
+app.post('/api/asks/:id([a-f0-9]{10})/decide', wrap(async (req) => (await answerAsk(req.params.id, !!req.body?.ok)).item));
+// The owner's view of each friend: what they're watching, how much, and open requests
+app.get('/api/friends', wrap(async () => {
+  const gs = MOCK ? [{ id: 'g_demo1', name: 'Sam', share: 'demo' }] : (await users.guests()).filter((g) => g.name);
+  const info = await people.friends(gs.map((g) => g.id));
+  return gs.map((g) => ({ id: g.id, name: g.name, share: g.share, ...info[g.id] }));
+}));
 
 // Updates
 app.get('/api/update', wrap(async (req) => (MOCK ? mock.update() : req.query.check ? updater.check(true) : updater.check())));
@@ -215,6 +344,7 @@ const tmdbItem = (r) => ({
   poster: r.posterPath ? `https://image.tmdb.org/t/p/w500${r.posterPath}` : null,
   backdrop: r.backdropPath ? `https://image.tmdb.org/t/p/w1280${r.backdropPath}` : null,
   overview: r.overview, rating: r.voteAverage, status: r.mediaInfo?.status ?? null,
+  date: r.releaseDate || r.firstAirDate || null, genres: r.genreIds || [],
 });
 // Discovery lists barely change, so they're kept for ten minutes. Anything that changes a title's status clears them.
 const kept = new Map();
@@ -284,23 +414,246 @@ function withoutKey(link) {
 // Indexer search (Prowlarr). Each stream searches its own categories, and only the indexers that carry them.
 const CATS = { movies: ['2000'], tv: ['5000'], anime: ['5070'], music: ['3000'], audiobooks: ['3030'], books: ['7000'], games: ['4050', '1000'] };
 const IX_FOR = { movies: 'movies', music: 'music', anime: 'anime', games: 'games' };
-app.get('/api/releases', wrap(async (req) => {
-  const stream = String(req.query.stream || ''), sub = { pc: ['4050'], console: ['1000'] }[stream === 'games' && req.query.sub], cats = sub || CATS[stream] || [];
-  if (MOCK) return mock.releases(req.query.q, stream).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
-  const query = new URLSearchParams({ query: String(req.query.q || ''), type: 'search', limit: '100' });
+// Book searches for manga and manhwa also look in comics (7030), which is where Nyaa and the like file them
+const BOOKISH = /\b(manga|manhwa|manhua|webtoon|light novel|comic|vol(ume)?\.?\s*\d)/i;
+// One Prowlarr search, tidied for the browser
+async function searchOnce(q, stream, subKey) {
+  const sub = { pc: ['4050'], console: ['1000'] }[stream === 'games' && subKey], cats = sub || CATS[stream] || [];
+  const query = new URLSearchParams({ query: String(q || ''), type: 'search', limit: '100' });
   for (const c of cats) query.append('categories', c);
+  if (stream === 'books' && BOOKISH.test(String(q || ''))) query.append('categories', '7030');
   if (IX_FOR[stream]) { const ids = await ix.forCategory(IX_FOR[stream]).catch(() => []); for (const id of ids) query.append('indexerIds', String(id)); }
   const d = await call('prowlarr', `/api/v1/search?${query}`);
-  let out = d.map((r) => ({
+  return d.map((r) => ({
     guid: r.guid, indexerId: r.indexerId, title: r.title, indexer: r.indexer, size: r.size,
-    seeders: r.seeders ?? null, leechers: r.leechers ?? null, age: r.age, protocol: r.protocol,
+    seeders: r.seeders ?? null, leechers: r.leechers ?? null, age: r.age, protocol: r.protocol, info: seenInfo(r.infoUrl, r.indexer),
     downloadUrl: r.downloadUrl ? withoutKey(r.downloadUrl) : null, magnetUrl: r.magnetUrl?.startsWith('magnet:') ? r.magnetUrl : r.magnetUrl ? withoutKey(r.magnetUrl) : null,
   })).filter((r) => r.protocol === 'torrent');
-  if (stream === 'anime' || stream === 'tv') out = out.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
-  if (stream === 'games') out = out.map((r) => ({ ...r, ...trust(r) })).sort((a, b) => (a.trust === 'low') - (b.trust === 'low') || (b.trust === 'known') - (a.trust === 'known') || (b.seeders || 0) - (a.seeders || 0));
-  else out.sort((a, b) => (b.seeders || 0) - (a.seeders || 0));
-  return out.slice(0, 60);
+}
+
+// A show's seasons and names, for placing releases: TMDB (through Seerr), and AniList's names for anime
+const showMemo = new Map();
+async function showInfo(tmdbId, anime) {
+  const had = showMemo.get(tmdbId);
+  if (had && Date.now() - had.at < 12 * 3600e3) return had.value;
+  const d = await call('seerr', `/api/v1/tv/${tmdbId}`);
+  const seasons = (d.seasons || []).map((x) => ({ n: x.seasonNumber, name: x.name, episodes: x.episodeCount || 0 })).sort((a, b) => a.n - b.n);
+  const names = [d.name, d.originalName].filter(Boolean);
+  if (anime) {
+    const m = await fetch('https://graphql.anilist.co', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME,sort:POPULARITY_DESC){title{english romaji} synonyms}}', variables: { s: d.name } }),
+    }).then((r) => r.json()).then((j) => j.data?.Media).catch(() => null);
+    if (m) names.push(...[m.title.english, m.title.romaji, ...(m.synonyms || [])].filter((x) => x && /^[\x00-\x7f\u00c0-\u017f×’]+$/.test(x)));
+  }
+  const value = { name: d.name, names: [...new Set(names)], seasons };
+  showMemo.set(tmdbId, { at: Date.now(), value });
+  return value;
+}
+
+app.get('/api/releases', wrap(async (req) => {
+  const stream = String(req.query.stream || '');
+  const placed = req.query.place === '1' && ['tv', 'anime'].includes(stream) && /^\d+$/.test(String(req.query.tmdbId || ''));
+  if (MOCK) {
+    const xs = mock.releases(req.query.q, stream, placed && req.query).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
+    if (!placed) return best.rank(xs, stream);
+    const info = mock.showInfo();
+    return withPlaces(xs, info, req.query, stream);
+  }
+  if (!placed) {
+    let out = await searchOnce(req.query.q, stream, req.query.sub);
+    if (stream === 'anime' || stream === 'tv') out = out.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
+    if (stream === 'games') out = out.map((r) => ({ ...r, ...trust(r) })).sort((a, b) => (a.trust === 'low') - (b.trust === 'low') || (b.trust === 'known') - (a.trust === 'known') || (b.seeders || 0) - (a.seeders || 0));
+    else out.sort((a, b) => (b.seeders || 0) - (a.seeders || 0));
+    out = await best.rank(out.slice(0, 60), stream);
+    setTimeout(() => { for (const r of out.slice(0, 15)) if (r.info && !picCache.has(r.info) && !quiet(infoSeen.get(r.info))) lookPictures(r.info); }, 0);
+    return out;
+  }
+  // A show: search a few ways at once for what was picked, then place every result against TMDB's seasons
+  const info = await showInfo(Number(req.query.tmdbId), stream === 'anime');
+  const name = info.name, season = /^\d+$/.test(req.query.season || '') ? Number(req.query.season) : null, episode = /^\d+$/.test(req.query.episode || '') ? Number(req.query.episode) : null;
+  const pad = (n) => String(n).padStart(2, '0'), arc = info.seasons.find((x) => x.n === season)?.name;
+  const qs = [name];
+  if (season) {
+    qs.push(episode ? `${name} S${pad(season)}E${pad(episode)}` : `${name} S${pad(season)}`);
+    if (arc && !/^(season|series) \d+$/i.test(arc) && arc.toLowerCase() !== name.toLowerCase()) qs.push(`${name} ${arc.replace(/^S\d+\s*•\s*/, '')}`);
+    if (episode && stream === 'anime') { const before = info.seasons.filter((x) => x.n > 0 && x.n < season).reduce((a, x) => a + x.episodes, 0); qs.push(`${name} ${pad(before + episode)}`); }
+  }
+  if (req.query.audio === 'dub') qs.push(`${name} dub`, `${name} dual audio`);
+  const found = (await Promise.allSettled([...new Set(qs)].map((q) => searchOnce(q, stream)))).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  if (!found.length) { const first = await searchOnce(name, stream); found.push(...first); }
+  const byGuid = new Map(); for (const r of found) if (!byGuid.has(r.guid) && !isBook(r.title)) byGuid.set(r.guid, { ...r, pack: isPack(r.title) });
+  const out = await withPlaces([...byGuid.values()], info, req.query, stream);
+  setTimeout(() => { for (const r of out.items.slice(0, 15)) if (r.info && !picCache.has(r.info) && !quiet(infoSeen.get(r.info))) lookPictures(r.info); }, 0);
+  return out;
 }));
+// Place releases against a show's seasons, and say which fit what was picked
+async function withPlaces(xs, info, q, stream) {
+  const season = q.season === 'other' ? 'other' : /^\d+$/.test(q.season || '') ? Number(q.season) : null, episode = /^\d+$/.test(q.episode || '') ? Number(q.episode) : null;
+  const pl = eps.placeAll(xs.map((r) => r.title), info.seasons, info.names);
+  const items = xs.map((r, i) => {
+    const p = pl[i];
+    return { ...r, place: { kind: p.kind, season: p.tmdbSeason ?? null, seasonTo: p.tmdbSeasonTo ?? null, episode: p.tmdbEpisode ?? null, episodeTo: p.tmdbEpisodeTo ?? null, label: eps.label(p, info.seasons), sure: p.sure !== false, group: p.group || null }, fits: eps.fits(p, { season, episode }) };
+  }).sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 250);
+  return { items: await best.rank(items, stream, { seasons: info.seasons }), show: { name: info.name, seasons: info.seasons } };
+}
+
+// ---- Pictures from a release's page on its indexer ----
+// Only pages that came back in a search are opened, and only pictures found on those pages are passed on,
+// so these two routes can't be used to fetch anything else.
+const infoSeen = new Map(), picSeen = new Map(), picCache = new Map();
+const remember = (m, k, max = 3000, v = Date.now()) => { m.delete(k); m.set(k, v); if (m.size > max) m.delete(m.keys().next().value); };
+function seenInfo(u, indexer) {
+  try { const x = new URL(u); if (!/^https?:$/.test(x.protocol)) return null; remember(infoSeen, x.href, 3000, String(indexer || x.hostname)); return x.href; } catch { return null; }
+}
+// At most a few pages open at once, and one at a time through FlareSolverr (it runs a whole browser)
+const limiter = (n) => { let on = 0; const q = []; const next = () => { if (on >= n || !q.length) return; on++; const [f, ok, no] = q.shift(); f().then(ok, no).finally(() => { on--; next(); }); }; return (f) => new Promise((ok, no) => { q.push([f, ok, no]); next(); }); };
+const pageSlot = limiter(3), flareSlot = limiter(1);
+// Indexers whose pages never have pictures are left alone for a day
+const ixPics = new Map(); // indexer -> { checked, found, since }
+const PICS_TTL = 6 * 3600e3, QUIET_AFTER = 6, QUIET_FOR = 24 * 3600e3;
+function learn(indexer, n) {
+  const k = ixPics.get(indexer) || { checked: 0, found: 0, since: Date.now() };
+  if (Date.now() - k.since > QUIET_FOR) Object.assign(k, { checked: 0, found: 0, since: Date.now() });
+  k.checked++; if (n) k.found++; ixPics.set(indexer, k);
+}
+const quiet = (indexer) => { const k = ixPics.get(indexer); return !!k && k.found === 0 && k.checked >= QUIET_AFTER && Date.now() - k.since < QUIET_FOR; };
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const NOT_A_SHOT = /logo|icon|avatar|sprite|banner|button|smil|emoji|emoticon|flag|rating|captcha|badge|pixel|spacer|loading|placeholder|favicon|\/ads?\/|userpic|blank\./i;
+const IMG = /\.(jpe?g|png|webp)(\?[^\s"'<>]*)?$/i;
+// imgbox, pixhost and similar hosts link small thumbnails to the full picture
+const fullSize = (u) => u.replace(/\/\/thumbs(\d*)\.imgbox\.com\/(.+)_t\.(\w+)$/i, '//images$1.imgbox.com/$2_o.$3').replace(/\/\/t(\d+)\.pixhost\.to\/thumbs\//i, '//img$1.pixhost.to/images/');
+// Screenshots are posted to image hosts or written into the description. A site's own pictures are its
+// adverts, logos and buttons, so those only count when they sit inside the description itself.
+const AD = /\b(ads?|advert\w*|sponsor\w*|promo\w*|vpn|banner|affiliate|partner)\b/i;
+const DESCRIPTION = /<(div|section|td|pre|article)\b[^>]*\b(?:id|class)\s*=\s*["'][^"']*\b(description|descr|torrent-?description|torrent-?detail|torrentinfo|nfo|post-?body|torrent-?body|tab-?content|comment-?body)\b[^"']*["'][^>]*>/i;
+function picturesIn(html, base) {
+  const own = new URL(base).hostname.replace(/^www\./, '');
+  html = html.replace(/<(script|style|noscript|header|nav|footer|aside|iframe)\b[\s\S]*?<\/\1>/gi, ' ');
+  const at = html.search(DESCRIPTION), part = at >= 0 ? html.slice(at, at + 400000) : html;
+  const found = [];
+  const add = (raw, tag = '', inDescription = false) => {
+    if (!raw) return;
+    let u; try { u = new URL(raw.trim().replace(/&amp;/g, '&'), base); } catch { return; }
+    if (!/^https?:$/.test(u.protocol) || !IMG.test(u.pathname) || NOT_A_SHOT.test(u.href) || AD.test(u.href) || AD.test(tag)) return;
+    const host = u.hostname.replace(/^www\./, '');
+    if ((host === own || host.endsWith('.' + own)) && !inDescription) return; // the site's own furniture
+    const href = fullSize(u.href); if (!found.includes(href)) found.push(href);
+  };
+  const scan = (text, inDescription) => {
+    for (const m of text.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi)) if (IMG.test(m[1].split(/[#?]/)[0])) add(m[1], m[0], inDescription);
+    // the small previews inside those links are the same pictures again
+    text = text.replace(/<a\b[^>]*\bhref\s*=\s*["'][^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?["'][^>]*>[\s\S]*?<\/a>/gi, ' ');
+    for (const m of text.matchAll(/<img\b[^>]*?\b(?:data-original|data-src|data-lazy-src|src)\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+      const tag = m[0], w = +(tag.match(/\bwidth\s*=\s*["']?(\d+)/i)?.[1] || 0), h = +(tag.match(/\bheight\s*=\s*["']?(\d+)/i)?.[1] || 0);
+      if ((w && w < 120) || (h && h < 90)) continue; // icons and badges
+      add(m[1], tag, inDescription);
+    }
+    for (const m of text.matchAll(/\[img\]\s*([^\s\[]+)\s*\[\/img\]|!\[[^\]]*\]\(([^)\s]+)\)|(https?:\/\/[^\s"'<>\[\]]+\.(?:jpe?g|png|webp))(?![\w/])/gi)) add(m[1] || m[2] || m[3], '', inDescription);
+  };
+  scan(part, at >= 0);
+  if (at >= 0 && !found.length) scan(html, false);
+  return found.slice(0, 16);
+}
+// Cloudflare-protected indexers (1337x, Uindex...) answer 403 to a plain request: ask FlareSolverr, as Prowlarr does
+const clearance = new Map(); // site -> the pass FlareSolverr got for it
+// Passes are kept on disk and refreshed in the background, so nobody waits for FlareSolverr while browsing
+const PASS_FILE = path.join(process.env.DATA_DIR || '/data', 'indexer-passes.json');
+const PASS_LIFE = 40 * 60e3;
+fs.readFile(PASS_FILE, 'utf8').then((t) => { for (const [h, v] of Object.entries(JSON.parse(t))) clearance.set(h, v); }).catch(() => {});
+const savePasses = () => fs.writeFile(PASS_FILE, JSON.stringify(Object.fromEntries(clearance))).catch(() => {});
+async function solve(u) {
+  return flareSlot(() => fetch(env('FLARESOLVERR_URL', 'http://flaresolverr:8191') + '/v1', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'request.get', url: u, maxTimeout: 45000 }), signal: AbortSignal.timeout(55000),
+  }).then((x) => x.json()).catch(() => null));
+}
+function keepPass(host, fs2) {
+  const c = (fs2?.solution?.cookies || []).filter((k) => k.name && k.value);
+  if (!c.length || !fs2.solution.userAgent) return;
+  clearance.set(host, { at: Date.now(), ua: fs2.solution.userAgent, cookie: c.map((k) => `${k.name}=${k.value}`).join('; ') });
+  savePasses();
+}
+async function refreshPasses() {
+  for (const [host, p] of [...clearance]) if (Date.now() - p.at > PASS_LIFE - 5 * 60e3) {
+    const fs2 = await solve(`https://${host}/`);
+    if (fs2?.status === 'ok') keepPass(host, fs2); else if (Date.now() - p.at > 6 * 3600e3) { clearance.delete(host); savePasses(); }
+  }
+}
+setTimeout(() => refreshPasses().catch(() => {}), 20000);
+setInterval(() => refreshPasses().catch(() => {}), 10 * 60e3);
+async function openPage(u) {
+  const tpb = u.match(/^https?:\/\/(?:www\.)?(?:thepiratebay\.\w+|tpb\.\w+)\/description\.php\?id=(\d+)/i);
+  if (tpb) {
+    // The Pirate Bay's page is an empty shell filled by script; its description comes from its own API
+    const j = await fetch(`https://apibay.org/t.php?id=${tpb[1]}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (j) return { html: `<div class="description">${String(j.descr || '').replace(/</g, '&lt;')}</div>`, url: u };
+  }
+  const host = new URL(u).hostname;
+  const get = (headers) => pageSlot(() => fetch(u, { headers: { Accept: 'text/html', ...headers }, redirect: 'follow', signal: AbortSignal.timeout(15000) })
+    .then(async (x) => Object.assign(x, { body: x.ok ? (await x.text()).slice(0, 3_000_000) : '' })).catch(() => null));
+  // A site FlareSolverr already got past: reuse its pass (cookie + browser name) and skip the browser
+  const pass = clearance.get(host);
+  if (pass && Date.now() - pass.at < 3 * 3600e3) {
+    const x = await get({ 'User-Agent': pass.ua, Cookie: pass.cookie });
+    if (x?.ok) return { html: x.body, url: x.url || u };
+    clearance.delete(host); savePasses();
+  }
+  const r = await get({ 'User-Agent': UA });
+  if (r?.ok) return { html: r.body, url: r.url || u };
+  if (r && ![403, 429, 503].includes(r.status)) throw new HttpError(502, `The indexer's page didn't open (${r.status}).`);
+  const fs = await flareSlot(async () => {
+    // Another page of the same site may have got the pass while this one waited
+    const p2 = clearance.get(host);
+    if (p2 && p2 !== pass) { const x = await get({ 'User-Agent': p2.ua, Cookie: p2.cookie }); if (x?.ok) return { status: 'ok', solution: { response: x.body, url: x.url || u } }; }
+    return null;
+  }) || await solve(u);
+  if (fs?.status === 'ok' && fs.solution?.response) {
+    keepPass(host, fs);
+    return { html: String(fs.solution.response).slice(0, 3_000_000), url: fs.solution.url || u };
+  }
+  throw new HttpError(502, r ? `The indexer's page is behind a bot check (${r.status}) that FlareSolverr couldn't get past.` : "Couldn't reach the indexer's page.");
+}
+// Checking a page runs in the background: the app gets an answer at once ("pending" for slow pages)
+// and asks again, so a slow Cloudflare page never holds up a fast one
+const picJobs = new Map();
+function lookPictures(u) {
+  if (!picJobs.has(u)) picJobs.set(u, (async () => {
+    const indexer = infoSeen.get(u);
+    try {
+      const page = await openPage(u);
+      const out = { pictures: picturesIn(page.html, page.url).map((p) => { remember(picSeen, p, 6000); return `/api/releases/picture?u=${encodeURIComponent(p)}`; }), page: u };
+      learn(indexer, out.pictures.length);
+      remember(picCache, u, 400, { at: Date.now(), out });
+      return out;
+    } catch (e) {
+      const out = { pictures: [], error: e.message };
+      remember(picCache, u, 400, { at: Date.now(), failed: true, out });
+      return out;
+    }
+  })().finally(() => picJobs.delete(u)));
+  return picJobs.get(u);
+}
+app.get('/api/releases/pictures', wrap(async (req) => {
+  const u = String(req.query.u || '');
+  if (MOCK) return { pictures: [] };
+  if (!infoSeen.has(u)) throw new HttpError(404, 'Search again, then open the pictures.');
+  const hit = picCache.get(u);
+  if (hit && Date.now() - hit.at < (hit.failed ? 10 * 60e3 : PICS_TTL)) return hit.out;
+  if (quiet(infoSeen.get(u))) return { pictures: [], quiet: true };
+  const job = lookPictures(u);
+  if (req.query.wait) return job;
+  return (await Promise.race([job, new Promise((r) => setTimeout(r, 2500, null))])) || { pending: true };
+}));
+app.get('/api/releases/picture', async (req, res) => {
+  const u = String(req.query.u || '');
+  if (!picSeen.has(u)) return res.status(404).end();
+  const r = await fetch(u, { headers: { 'User-Agent': UA, Referer: new URL(u).origin + '/' }, redirect: 'follow', signal: AbortSignal.timeout(20000) }).catch(() => null);
+  const type = r?.headers.get('content-type') || '';
+  if (!r?.ok || !type.startsWith('image/')) return res.status(404).end();
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 15e6) return res.status(413).end();
+  res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=86400' }).send(buf);
+});
 
 // Radarr and Sonarr only import downloads of titles they know. Before a hand-picked release is sent,
 // make sure the title is there. It is added unmonitored, so nothing else is downloaded for it.
@@ -334,15 +687,16 @@ async function ensureTracked(type, tmdbId, anime = false) {
   }
 }
 
-// A download reserves its full size as soon as it starts, so one that can't fit fills the whole drive.
-// 10 GB always stays free, so Windows and the apps keep working.
+// A download reserves its full size as soon as it starts, so one that can't fit at all is refused.
+// One that fits but leaves under 10 GB free still goes ahead, with a warning.
 const gb = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
 const SPARE = 10 * 1024 ** 3;
 async function ensureRoom(bytes) {
   const free = (await qbit('/api/v2/sync/maindata?rid=0')).server_state?.free_space_on_disk;
-  if (bytes > 0 && free != null && bytes + SPARE > free) {
-    throw new HttpError(507, `Not enough room on D:. This needs ${gb(bytes)} plus 10 GB kept free, and ${gb(free)} is free. Free up ${gb(bytes + SPARE - free)} first.`);
-  }
+  if (!(bytes > 0) || free == null) return null;
+  if (bytes > free) throw new HttpError(507, `Not enough room on D:. This needs ${gb(bytes)} and ${gb(free)} is free. Free up ${gb(bytes - free)} first.`);
+  if (bytes + SPARE > free) return `Heads up: this leaves only ${gb(free - bytes)} free on D:.`;
+  return null;
 }
 
 // A search result's link: a magnet, or a .torrent fetched through Prowlarr.
@@ -365,25 +719,26 @@ async function fetchRelease(link) {
 // Send a release to qBittorrent
 const QCATS = { movies: 'radarr', tv: 'sonarr', music: 'music', audiobooks: 'audiobooks', books: 'books', games: 'games' };
 app.post('/api/grab', wrap(async (req) => {
-  const { downloadUrl, magnetUrl, stream, size, tmdbId, mediaType, vpnOk } = req.body || {};
+  const { downloadUrl, magnetUrl, stream, size, tmdbId, mediaType, vpnOk, title, episodes } = req.body || {};
   // Without the VPN, the person confirms once per session in the app; the server checks that they did
   const v = MOCK ? { on: false } : await more.vpn();
   if (!v.on && !vpnOk) throw new HttpError(428, 'The VPN is off. Confirm that you want to download without it.');
+  best.record(String(stream || ''), String(title || '').slice(0, 300), Number(size), Math.max(1, Math.min(2000, Number(episodes) || 1))).catch(() => {});
   if (MOCK) return { ok: true };
-  await ensureRoom(Number(size));
+  const warn = await ensureRoom(Number(size));
   const anime = stream === 'anime', kind = stream === 'tv' || (anime && mediaType !== 'movie') ? 'tv' : 'movie';
   if (stream === 'movies' || stream === 'tv' || (anime && tmdbId)) await ensureTracked(kind, tmdbId, anime);
   const category = anime ? (kind === 'tv' ? 'sonarr' : 'radarr') : QCATS[stream] || 'radiant';
   forgetLists();
-  if (magnetUrl?.startsWith('magnet:')) { await qbit('/api/v2/torrents/add', { method: 'POST', form: { urls: magnetUrl, category } }); return { ok: true }; }
+  if (magnetUrl?.startsWith('magnet:')) { await qbit('/api/v2/torrents/add', { method: 'POST', form: { urls: magnetUrl, category } }); return { ok: true, warn }; }
   const got = await fetchRelease(downloadUrl || magnetUrl);
-  if (got.magnet) { await qbit('/api/v2/torrents/add', { method: 'POST', form: { urls: got.magnet, category } }); return { ok: true }; }
+  if (got.magnet) { await qbit('/api/v2/torrents/add', { method: 'POST', form: { urls: got.magnet, category } }); return { ok: true, warn }; }
   const buf = got.torrent;
   const fd = new FormData();
   fd.append('torrents', new Blob([buf], { type: 'application/x-bittorrent' }), 'release.torrent');
   fd.append('category', category);
   await qbit('/api/v2/torrents/add', { method: 'POST', form: fd });
-  return { ok: true };
+  return { ok: true, warn };
 }));
 
 // Downloads (qBittorrent)
@@ -415,13 +770,47 @@ app.get('/api/stream', (req, res) => {
   if (!MOCK && !guestFile(req, req.query.file)) return res.status(403).json({ error: 'Guests can only watch what was shared with them.' });
   (MOCK ? mock.stream(req, res) : media.stream(req, res)).catch((e) => res.status(e.status || 500).json({ error: e.message }));
 });
+// Save to this device: the same file as Play, sent as a download
+app.get('/api/download', async (req, res) => {
+  if (!MOCK && !guestFile(req, req.query.file)) return res.status(403).json({ error: 'Guests can only save what was shared with them.' });
+  if (!(await canDownload(req.user))) return res.status(403).json({ error: "Downloads aren't switched on for you. Ask the owner." });
+  res.attachment(String(req.query.file || 'video').split('/').pop());
+  (MOCK ? mock.stream(req, res) : media.stream(req, res)).catch((e) => { if (!res.headersSent) res.status(e.status || 500).json({ error: e.message }); });
+});
 app.get('/api/audio/:kind(music|audiobooks)', wrap(async (req) => {
   if (isGuest(req) && !req.user.libraries.includes('music')) throw new HttpError(403, "Music wasn't shared with you.");
   return MOCK ? mock.shelf(req.params.kind) : media.shelf(req.params.kind);
 }));
+// Lyrics for the song playing (see lyrics.js)
+app.get('/api/lyrics', wrap(async (req) => {
+  if (!MOCK && !guestFile(req, req.query.file)) throw new HttpError(403, 'Not one of your files.');
+  return MOCK ? mock.lyrics() : lyricsOf(String(req.query.file || ''));
+}));
 app.get('/api/audio/cover', (req, res) => { media.cover(req, res).catch((e) => res.status(e.status || 500).end()); });
 
+// ---- Books: EPUB, PDF and comics, read in Radiant ----
+const mayRead = (req) => { if (isGuest(req) && !req.user.libraries.includes('books')) throw new HttpError(403, "Books weren't shared with you."); };
+app.get('/api/books', wrap(async (req) => { mayRead(req); return books.list(); }));
+const bookFile = (fn) => (req, res) => {
+  try { mayRead(req); if (!MOCK && !guestFile(req, req.query.file)) throw new HttpError(403, 'Guests can only read what was shared with them.'); }
+  catch (e) { return res.status(e.status || 403).json({ error: e.message }); }
+  fn(req, res).catch((e) => { if (!res.headersSent) res.status(e.status || 500).json({ error: e.message }); });
+};
+app.get('/api/books/cover', bookFile(books.cover));
+app.get('/api/books/file', async (req, res, next) => {
+  if (req.query.dl && !(await canDownload(req.user))) return res.status(403).json({ error: "Saving isn't switched on for you. Ask the owner." });
+  return bookFile(books.file)(req, res, next);
+});
+app.get('/api/books/page', bookFile(books.page));
+
 // Deleting: look first, then delete for good
+const dropper = drop({ call, qbit, lidarrOn: () => !!cfg.lidarr.key });
+// Books, albums and audiobooks: { files, title }, with dry: true to only look
+app.post('/api/remove/files', wrap(async (req) => {
+  const { files, title, dry, whole } = req.body || {};
+  if (MOCK) return mock.dropFiles(files, title, dry, whole);
+  return dry ? dropper.plan(files, title, !!whole) : dropper.remove(files, title, !!whole);
+}));
 app.get('/api/remove', wrap(async (req) => (MOCK ? mock.plan(req.query) : lib.plan(which(req.query)))));
 app.post('/api/remove', wrap(async (req) => { if (MOCK) return mock.remove(req.body || {}); const done = await lib.remove(which(req.body || {})); forgetLists(); return done; }));
 
@@ -509,11 +898,11 @@ app.get('/api/library/:kind', wrap(async (req) => {
   if (req.params.kind === 'tv') {
     let s = await call('sonarr', '/api/v3/series');
     if (libs) s = s.filter((x) => (x.seriesType === 'anime' || /\/anime\//.test(x.path) ? libs.includes('anime') : libs.includes('tv')));
-    return s.map((x) => ({ id: x.tmdbId || null, libId: x.id, type: 'tv', title: x.title, year: x.year, overview: x.overview, size: x.statistics?.sizeOnDisk || 0, added: x.added, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.statistics?.episodeFileCount ?? 0, total: x.statistics?.episodeCount ?? 0 }))
+    return s.map((x) => ({ id: x.tmdbId || null, libId: x.id, type: 'tv', title: x.title, year: x.year, overview: x.overview, genres: x.genres || [], anime: x.seriesType === 'anime' || /\/anime\//.test(x.path || ''), size: x.statistics?.sizeOnDisk || 0, added: x.added, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.statistics?.episodeFileCount ?? 0, total: x.statistics?.episodeCount ?? 0 }))
       .sort((a, b) => a.title.localeCompare(b.title));
   }
   const m = await call('radarr', '/api/v3/movie');
-  return m.map((x) => ({ id: x.tmdbId, libId: x.id, type: 'movie', title: x.title, year: x.year, overview: x.overview, size: x.sizeOnDisk || 0, added: x.movieFile?.dateAdded || x.added, quality: x.movieFile?.quality?.quality?.name || null, runtime: x.runtime || null, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.hasFile ? 1 : 0, total: 1 }))
+  return m.map((x) => ({ id: x.tmdbId, libId: x.id, type: 'movie', title: x.title, year: x.year, overview: x.overview, genres: x.genres || [], size: x.sizeOnDisk || 0, added: x.movieFile?.dateAdded || x.added, quality: x.movieFile?.quality?.quality?.name || null, runtime: x.runtime || null, poster: img(x.images, 'poster'), backdrop: img(x.images, 'fanart'), have: x.hasFile ? 1 : 0, total: 1 }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }));
 
@@ -546,6 +935,53 @@ app.get('/api/watched', wrap(async () => (MOCK ? mock.watched() : more.watched()
 app.get('/api/watched/art', (req, res) => { if (MOCK) return res.status(404).end(); more.watchedArt(req, res).catch(() => res.status(502).end()); });
 app.get('/api/cleanups', wrap(async () => (MOCK ? mock.cleanups() : more.cleanups())));
 app.get('/api/games', wrap(async () => (MOCK ? mock.games() : more.games())));
+
+// Games worth a look before you search: the Steam store's own shelves (public, no key). Kept for an hour.
+let shelves = null;
+const STEAM_ART = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps';
+const notAGame = /soundtrack|\bdlc\b|steam deck|season pass|artbook|\bsdk\b|dedicated server|playtest/i;
+app.get('/api/games/discover', wrap(async () => {
+  if (shelves && Date.now() - shelves.at < 3600e3) return shelves.data;
+  const j = await fetch('https://store.steampowered.com/api/featuredcategories?cc=ca&l=english', { signal: AbortSignal.timeout(15000), headers: { 'Accept-Language': 'en' } })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!j) { if (shelves) return shelves.data; throw new HttpError(502, "Couldn't reach the Steam store for suggestions."); }
+  const seen = new Set();
+  const shelf = (key, title, note) => ({
+    key, title, note,
+    items: (j[key]?.items || []).filter((x) => x.type === 0 && x.name && !notAGame.test(x.name) && !seen.has(x.id) && seen.add(x.id)).map((x) => ({
+      id: x.id, name: x.name.replace(/[™®©]/g, '').trim(),
+      poster: `${STEAM_ART}/${x.id}/library_600x900.jpg`, wide: x.large_capsule_image || x.header_image || null, header: x.header_image || null,
+      hero: `${STEAM_ART}/${x.id}/library_hero.jpg`, discount: x.discount_percent || 0,
+    })),
+  });
+  const data = [shelf('top_sellers', 'Top sellers', 'What PC players are buying this week'), shelf('new_releases', 'New on PC', 'Just released'), shelf('specials', 'On sale', 'Big names, cheaper right now')].filter((s) => s.items.length);
+  shelves = { at: Date.now(), data };
+  return data;
+}));
+// Suggestions for music, audiobooks, books and games, and type-ahead for search boxes (see recs.js)
+app.get('/api/recs/:kind(music|audiobooks|books|games)', wrap(async (req) => (MOCK ? mock.recs(req.params.kind) : recs.shelves(req.params.kind))));
+// Manga and manhwa: where to read officially, and the watching list (see watch.js)
+app.get('/api/where', wrap(async (req) => (MOCK ? mock.where(req.query) : watch.where({ id: req.query.id, title: req.query.title }))));
+app.get('/api/watching', wrap(async () => (MOCK ? mock.watching() : watch.watching())));
+app.post('/api/watching', wrap(async (req) => (MOCK ? mock.watchAdd(req.body || {}) : watch.add({ id: req.body?.id, title: req.body?.title }))));
+app.delete('/api/watching/:id(\\d+)', wrap(async (req) => (MOCK ? mock.watchDrop(req.params.id) : watch.drop(req.params.id))));
+const bookSearch = async (q) => {
+  const query = new URLSearchParams({ query: q, type: 'search', limit: '100' });
+  for (const c of ['7000', '7030']) query.append('categories', c);
+  return (await call('prowlarr', `/api/v1/search?${query}`)).filter((r) => r.protocol === 'torrent');
+};
+if (!MOCK) { setTimeout(() => watch.check({ notify: notes.notify, search: bookSearch }).catch(() => {}), 5 * 60e3); setInterval(() => watch.check({ notify: notes.notify, search: bookSearch }).catch(() => {}), 12 * 3600e3); }
+// A category page: the shelves one chip opens (Manga, Focus, Switch...)
+app.get('/api/recs/:kind(music|audiobooks|books|games)/:topic([a-z]{2,20})', wrap(async (req) => (MOCK ? mock.recs(req.params.kind, req.params.topic) : recs.topic(req.params.kind, req.params.topic))));
+app.get('/api/suggest', wrap(async (req) => {
+  const kind = String(req.query.kind || ''), q = String(req.query.q || '');
+  if (MOCK) return mock.suggest(kind, q);
+  if (kind === 'all') {
+    const [m, b, g] = await Promise.all(['music', 'books', 'games'].map((k) => recs.suggest(k, q).catch(() => [])));
+    return { music: m.slice(0, 3), books: b.slice(0, 3), games: g.slice(0, 3) };
+  }
+  return recs.suggest(kind, q);
+}));
 app.post('/api/games/scan', wrap(async (req) => (MOCK ? { ok: true } : more.requestScan(String(req.body?.name || '')))));
 app.get('/api/vpn', wrap(async () => (MOCK ? { on: false, container: false, routed: false } : more.vpn())));
 app.get('/api/notifications', wrap(async () => ({
@@ -565,7 +1001,17 @@ const readLink = (t) => {
   if (!body || !sig || sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
   try { const j = JSON.parse(Buffer.from(body, 'base64url').toString()); return j.exp > Date.now() ? j.f : null; } catch { return null; }
 };
-const origin = (req, port) => `${req.protocol}://${req.hostname}${port ? `:${port}` : req.get('x-forwarded-port') || (req.socket.localPort && ![80, 443].includes(req.socket.localPort) && !req.get('x-forwarded-proto') ? `:${req.socket.localPort}` : '')}`;
+// Where this page was opened from, port included (Tailscale Serve on :3001 doesn't pass the port along).
+// The browser tells us its own address; we only trust it for this same host name.
+const origin = (req, port) => {
+  if (port) return `${req.protocol}://${req.hostname}:${port}`;
+  try { const o = new URL(String(req.body?.origin || '')); if (/^https?:$/.test(o.protocol) && o.hostname === req.hostname) return o.origin; } catch {}
+  const fp = req.get('x-forwarded-port');
+  if (fp && !['80', '443'].includes(fp)) return `${req.protocol}://${req.hostname}:${fp}`;
+  const host = req.get('host') || req.hostname;
+  if (/:\d+$/.test(host) && !host.endsWith(':80') && !host.endsWith(':443')) return `${req.protocol}://${host}`;
+  return `${req.protocol}://${req.hostname}${req.socket.localPort && ![80, 443].includes(req.socket.localPort) && !req.get('x-forwarded-proto') ? `:${req.socket.localPort}` : ''}`;
+};
 app.post('/api/vlc', wrap(async (req) => {
   const list = (Array.isArray(req.body?.files) ? req.body.files : []).slice(0, 400);
   if (!list.length) throw new HttpError(400, 'Nothing to play.');
@@ -586,6 +1032,102 @@ app.post('/api/vlc', wrap(async (req) => {
   }
   return { title, links, via: token ? 'jellyfin' : 'radiant', hours: LINK_HOURS };
 }));
+// ---- Watching in Radiant's own player ----
+// Phones (iPhone above all) can't play MKV, HEVC or most anime files. Jellyfin converts them on the fly
+// into HLS (H.264 + AAC, subtitles burned in when the audio isn't English), and Radiant passes it through
+// on its own address. The browser gets a signed path for one item, never a Jellyfin token.
+const signWatch = (o) => { const b = Buffer.from(JSON.stringify(o)).toString('base64url'); return `${b}.${crypto.createHmac('sha256', cfg.secret).update('hls:' + b).digest('base64url')}`; };
+const readWatch = (t) => {
+  const [b, sig] = String(t || '').split('.');
+  const want = b && crypto.createHmac('sha256', cfg.secret).update('hls:' + b).digest('base64url');
+  if (!b || !sig || sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  try { const j = JSON.parse(Buffer.from(b, 'base64url').toString()); return j.exp > Date.now() ? j : null; } catch { return null; }
+};
+const watchTokens = new Map(); // session -> Jellyfin player token, kept server-side
+const subFor = (src) => {
+  const st = src?.MediaStreams || [], aud = st.find((x) => x.Type === 'Audio' && x.IsDefault) || st.find((x) => x.Type === 'Audio');
+  const subs = st.filter((x) => x.Type === 'Subtitle');
+  const forced = subs.find((x) => x.IsForced);
+  if (aud && /^(eng|en)$/i.test(aud.Language || '')) return forced || null;
+  return subs.find((x) => x.IsDefault) || subs.find((x) => /^(eng|en)$/i.test(x.Language || '')) || forced || subs[0] || null;
+};
+app.get('/api/watch', wrap(async (req) => {
+  const rel = String(req.query.file || '');
+  if (!MOCK && !guestFile(req, rel)) throw new HttpError(403, 'Guests can only watch what was shared with them.');
+  if (MOCK) return { hls: null, skip: { intro: [3, 9], outro: [14, 24], from: 'demo' } };
+  if (!jelly.ok()) return { hls: null };
+  const item = await jelly.itemFor(rel).catch(() => null);
+  if (!item) return { hls: null }; // not in Jellyfin yet: play the file as it is
+  const src = await jelly.sources(item.Id).catch(() => null), st = src?.MediaStreams || [];
+  const label = (x) => x.DisplayTitle || [x.Language, x.Codec].filter(Boolean).join(' ') || `Track ${x.Index}`;
+  const audios = st.filter((x) => x.Type === 'Audio'), subsAll = st.filter((x) => x.Type === 'Subtitle');
+  // Picked in the player's menu, or the best guess (English subtitles when the audio isn't English)
+  const wantA = audios.find((x) => String(x.Index) === String(req.query.audio));
+  const sub = req.query.sub === 'off' ? null : subsAll.find((x) => String(x.Index) === String(req.query.sub)) || (req.query.sub ? null : subFor(src));
+  const session = crypto.randomBytes(9).toString('hex');
+  watchTokens.set(session, { token: await jelly.linkToken(), exp: Date.now() + LINK_HOURS * 3600e3 });
+  for (const [k, v] of watchTokens) if (v.exp < Date.now()) watchTokens.delete(k);
+  const sig = signWatch({ i: item.Id, s: session, exp: Date.now() + LINK_HOURS * 3600e3 });
+  // Quality: how big the stream is (the saved file stays as it is). Bitrates in bits per second.
+  const Q = { 1080: [8e6, 1920, 1080, 192e3], 720: [3e6, 1280, 720, 160e3], 480: [1.2e6, 854, 480, 128e3], 360: [6e5, 640, 360, 96e3] };
+  const [vb, mw, mh, ab] = Q[req.query.q] || Q[1080];
+  const q = new URLSearchParams({
+    MediaSourceId: src?.Id || item.Id, DeviceId: 'radiant-web-' + session, PlaySessionId: session,
+    VideoCodec: 'h264', AudioCodec: 'aac', MaxStreamingBitrate: String(vb + ab), VideoBitrate: String(vb), AudioBitrate: String(ab), MaxWidth: String(mw), MaxHeight: String(mh), TranscodingMaxAudioChannels: '2',
+    SegmentContainer: 'ts', MinSegments: '1', BreakOnNonKeyFrames: 'true', RequireAvc: 'false',
+    ...(wantA ? { AudioStreamIndex: String(wantA.Index) } : {}),
+    ...(sub ? { SubtitleStreamIndex: String(sub.Index), SubtitleMethod: 'Encode' } : { SubtitleStreamIndex: '-1' }),
+  });
+  const aNow = wantA || audios.find((x) => x.IsDefault) || audios[0];
+  const skip = item.Type === 'Episode' ? await jelly.segments(item.Id).catch(() => null) : null;
+  return {
+    skip,
+    hls: `/hls/${sig}/master.m3u8?${q}`,
+    audio: audios.map((x) => ({ index: x.Index, label: label(x) })), audioOn: aNow ? aNow.Index : null,
+    subs: subsAll.map((x) => ({ index: x.Index, label: label(x) })), subOn: sub ? sub.Index : 'off',
+  };
+}));
+// Intro and credits times for the player, when it plays the file directly (no HLS)
+app.get('/api/skip', wrap(async (req) => {
+  const rel = String(req.query.file || '');
+  if (!MOCK && !guestFile(req, rel)) throw new HttpError(403, 'Not one of your files.');
+  if (MOCK) return { intro: [3, 9], outro: [14, 24], from: 'demo' };
+  if (!jelly.ok()) return {};
+  const item = await jelly.itemFor(rel).catch(() => null);
+  return item?.Type === 'Episode' ? (await jelly.segments(item.Id).catch(() => ({}))) : {};
+}));
+// The HLS pass-through: only paths under this one video, with Radiant's token added on the way
+app.get('/hls/:sig/*', async (req, res) => {
+  const w = readWatch(req.params.sig), t = w && watchTokens.get(w.s);
+  if (!w || !t) return res.status(410).send('This stream has ended. Press play again.');
+  const rest = String(req.params[0] || '');
+  if (!/^[\w./-]+$/.test(rest) || rest.includes('..')) return res.status(400).end();
+  const q = new URLSearchParams(req.originalUrl.split('?')[1] || '');
+  for (const k of [...q.keys()]) if (/^(api_?key|apikey|token)$/i.test(k)) q.delete(k);
+  // Stop asking Jellyfin only when the player really hangs up (req 'close' fires as soon as a GET is read)
+  const ctl = new AbortController(); res.on('close', () => { if (!res.writableFinished) ctl.abort(); });
+  try {
+    const t0 = Date.now(), pass = {};
+    for (const h of ['range', 'if-range', 'if-none-match', 'if-modified-since']) if (req.get(h)) pass[h] = req.get(h);
+    const r = await jelly.raw(`/Videos/${w.i}/${rest}?${q}`, t.token, ctl.signal, pass);
+    // A slow or failed piece shows up in the container log (docker logs radiant), to find stalls
+    const ms = Date.now() - t0; if (ms > 2500 || r.status >= 400) console.log(`hls ${rest.split('/').pop()} ${r.status} after ${ms} ms${pass.range ? ` (range ${pass.range})` : ''}`);
+    res.status(r.status);
+    const type = r.headers.get('content-type') || '';
+    res.set('Cache-Control', 'no-store');
+    if (/mpegurl/i.test(type) || rest.endsWith('.m3u8')) {
+      // Jellyfin writes its own key into the playlists' links; take it out (the proxy adds it back)
+      const body = (await r.text()).replace(/([?&])(api_?key|ApiKey)=[^&\s]*&?/gi, '$1').replace(/[?&](\s|$)/g, '$1');
+      return res.type('application/vnd.apple.mpegurl').send(body);
+    }
+    if (type) res.type(type);
+    for (const h of ['content-length', 'content-range', 'accept-ranges']) if (r.headers.get(h)) res.set(h, r.headers.get(h));
+    if (!r.body) return res.end();
+    const { Readable } = await import('node:stream');
+    Readable.fromWeb(r.body).on('error', () => res.end()).pipe(res);
+  } catch (e) { if (!res.headersSent) res.status(502).send("Couldn't reach Jellyfin."); }
+});
+
 // What a VLC link opens: one file, while its link is valid. No sign-in: the link is the permission.
 app.get('/play/:token/:name', (req, res) => {
   const file = readLink(req.params.token);
@@ -599,6 +1141,12 @@ const shares = shareKit({ users, jellyfin: jelly });
 app.get('/api/share/options', wrap(async () => (MOCK ? mock.shareOptions() : shares.options())));
 app.post('/api/share', wrap(async (req) => (MOCK ? mock.shareMade(req.body) : shares.create(req.body || {}, req))));
 app.get('/api/shares', wrap(async () => (MOCK ? mock.shares() : shares.list())));
+app.post('/api/shares/:id/downloads', wrap(async (req) => {
+  if (MOCK) return { ok: true, downloads: !!req.body?.on };
+  const r = await shares.setDownloads(req.params.id, req.body?.on);
+  shares.jellyfinDownloaders().then((d) => jelly.enforce(d)).catch(() => {});
+  return r;
+}));
 app.delete('/api/shares/:id', wrap(async (req) => (MOCK ? { ok: true, plexJellyfin: 1, radiant: 1 } : shares.revoke(req.params.id))));
 
 // ---- Pick episodes from a batch or season pack ----
@@ -662,7 +1210,14 @@ if (!MOCK) {
   more.start();
   picks.begin(); stk.begin();
   // Share expiry, VLC link expiry, and watch-only rules for shared Jellyfin accounts
-  const upkeep = () => { shares.sweep().catch(() => {}); jelly.sweep().catch(() => {}); jelly.enforce().catch(() => {}); };
+  // Downloads and the library share one drive (hardlinks), so adding a finished download takes no space.
+  // Radarr and Sonarr still refuse when free space is under the file's size, and the cleanup app then deletes
+  // the download as stuck. Keep that check off.
+  const noSpaceCheck = async (svc) => {
+    const c = await call(svc, '/api/v3/config/mediamanagement');
+    if (c && c.copyUsingHardlinks !== false && !c.skipFreeSpaceCheckWhenImporting) await call(svc, `/api/v3/config/mediamanagement/${c.id}`, { method: 'PUT', body: { ...c, skipFreeSpaceCheckWhenImporting: true } });
+  };
+  const upkeep = () => { for (const svc of ['radarr', 'sonarr']) noSpaceCheck(svc).catch(() => {}); shares.sweep().catch(() => {}); jelly.sweep().catch(() => {}); shares.jellyfinDownloaders().catch(() => new Set()).then((d) => jelly.enforce(d)).catch(() => {}); };
   setTimeout(upkeep, 20000); setInterval(upkeep, 10 * 60 * 1000);
   // The nightly indexer check runs once a day after 03:30
   let lastNight = null;

@@ -55,13 +55,13 @@ export function guess(file) {
   const base = path.posix.basename(file).replace(/\.[^.]+$/, ''), clean = base.replace(/[._]/g, ' ').replace(/\[[^\]]*\]|\([^)]*(?:p|bit|x26[45]|hevc|aac|flac)[^)]*\)/gi, ' ');
   const extra = EXTRA.test(clean) && !/\bS\d+E\d+\b/i.test(clean) || EXTRA_DIR.test(file);
   let m;
-  if ((m = clean.match(/\bS(\d{1,2})\s?E(\d{1,4})(?:\s?-?\s?E?(\d{1,4}))?/i))) return { season: +m[1], episodes: range(+m[2], m[3] ? +m[3] : +m[2]), extra };
+  if ((m = clean.match(/\bS(\d{1,2})\s?E(\d{1,4})(?:\s?(?:-\s?E?|E)(\d{1,4})(?![\dpi]))?/i))) return { season: +m[1], episodes: range(+m[2], m[3] ? +m[3] : +m[2]), extra };
   if ((m = clean.match(/\b(\d{1,2})x(\d{2,3})\b/))) return { season: +m[1], episodes: [+m[2]], extra };
   if ((m = clean.match(/\b(OVA|OAD|ONA|SP|Special|Specials)\s?(\d{1,3})?\b/i))) return { season: 0, episodes: m[2] ? [+m[2]] : [], special: true, extra };
   const season = +(clean.match(/\b(?:S|Season\s?)(\d{1,2})\b/i)?.[1] || file.match(/Season\s?(\d{1,2})/i)?.[1] || 0) || null;
   if ((m = clean.match(/(?:^|\s-\s|\s|#|E|Ep\s?)(\d{1,4})(?:v\d)?(?=\s|$|\s?\[|\s-)/))) {
     const n = +m[1];
-    if (!(n >= 1900 && n <= 2100) && ![480, 576, 720, 1080, 2160].includes(n)) return { season, absolute: n, episodes: [n], extra };
+    if (!(n >= 1900 && n <= 2100) && !new RegExp(`(?:^|\\D)${n}[pi]\\b`, 'i').test(base)) return { season, absolute: n, episodes: [n], extra };
   }
   return { season, episodes: [], extra: true };
 }
@@ -118,6 +118,63 @@ export default function picker({ call, qbit, ensureRoom, ensureTracked, notify, 
     } catch { /* Sonarr can't read it; use the name */ }
     return { ...own, by: 'name' };
   }
+  // Matching runs once per pick, in the background, so a 1,000-episode batch can't hold up the request
+  const jobs = new Map();
+  async function match(p) {
+    let seriesId = null, eps = [];
+    if (p.tmdbId) { const all = await S('/series').catch(() => []); seriesId = all.find((s) => s.tmdbId === p.tmdbId)?.id || null; }
+    // A series Sonarr has only just added has no episode list until its first refresh: give it up to 30 seconds
+    for (let k = 0; seriesId && k < 10; k++) { eps = await S(`/episode?seriesId=${seriesId}`).catch(() => []); if (eps.length) break; await new Promise((r) => setTimeout(r, 3000)); }
+    const vids = p.files.filter((f) => VIDEO.test(f.name));
+    if (!vids.length) {
+      // Nothing to pick: say why instead of an empty list, and drop the paused torrent
+      p.state = 'failed'; p.error = 'This release has no video files (it looks like books, music or a game). Pick another release.';
+      await qbit('/api/v2/torrents/delete', { method: 'POST', form: { hashes: p.hash, deleteFiles: 'true' } }).catch(() => {});
+      p.parsed = []; await save(); return;
+    }
+    p.matching = { done: 0, total: vids.length };
+    // 1. The file name, read here: instant, and right for nearly every batch
+    const out = vids.map((f) => ({ index: f.index, name: f.name, size: f.size, ...guess(f.name), by: 'name' }));
+    const bySE = (season, n) => eps.find((x) => x.seasonNumber === season && x.episodeNumber === n);
+    // An arc that Sonarr keeps as its own season ("Bleach Thousand-Year Blood War" is season 17): when the release
+    // or a file's folder names it, a bare "27" means that season's episode 27, not the show's 27th episode
+    const flat = (x) => String(x || '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const ser = seriesId ? await S(`/series/${seriesId}`).catch(() => null) : null, own = flat(ser?.title).replace(/ \d{4}$/, '');
+    const alts = (ser?.alternateTitles || [])
+      .map((a) => ({ name: flat(a.title), season: a.sceneSeasonNumber ?? a.seasonNumber })).filter((a) => a.season > 1 && a.name.length >= 6 && a.name !== own)
+      .sort((a, b) => b.name.length - a.name.length);
+    const arcOf = (text) => { const t = ` ${flat(text)} `; return alts.find((a) => t.includes(` ${a.name} `))?.season || null; };
+    const arcAll = arcOf(p.title);
+    const fit = (f) => {
+      if (!seriesId || f.extra) return false;
+      let hit = [];
+      const arc = arcOf(f.name) || arcAll;
+      if (f.absolute && arc && (!f.season || f.season === arc)) {
+        // Inside the arc: its own count first; a number past the arc's end is the show's overall count
+        const e = bySE(arc, f.absolute) || eps.find((x) => x.seasonNumber === arc && x.absoluteEpisodeNumber === f.absolute);
+        if (e) hit = [e];
+      } else if (f.absolute) { const e = eps.find((x) => x.absoluteEpisodeNumber === f.absolute) || (f.season ? bySE(f.season, f.absolute) : null) || (!f.season ? bySE(1, f.absolute) : null); if (e) hit = [e]; }
+      else if (f.season != null && f.episodes?.length) hit = f.episodes.map((n) => bySE(f.season, n)).filter(Boolean);
+      if (!hit.length) return false;
+      Object.assign(f, { seriesId, episodeIds: hit.map((e) => e.id), season: hit[0].seasonNumber, episodes: hit.map((e) => e.episodeNumber), by: 'numbering' });
+      return true;
+    };
+    const unsure = [];
+    for (const f of out) { if (!fit(f) && !f.extra) unsure.push(f); else p.matching.done++; }
+    // 2. Sonarr's parser only for names that didn't fit, eight at a time, at most 150 of them
+    const ask = unsure.slice(0, 150);
+    for (let k = 0; k < ask.length; k += 8) {
+      await Promise.all(ask.slice(k, k + 8).map(async (f) => {
+        const r = await parseOne(f.name, seriesId);
+        if (r.by === 'sonarr') Object.assign(f, r);
+        p.matching.done++;
+      }));
+    }
+    p.matching.done = p.matching.total;
+    seriesId ||= out.find((x) => x.seriesId)?.seriesId || null;
+    p.parsed = out; p.seriesId = seriesId; p.state = p.state === 'listing' ? 'choosing' : p.state; delete p.matching;
+    await save();
+  }
   async function view(id) {
     const p = await find(id);
     if (!p.files?.length) {
@@ -129,33 +186,14 @@ export default function picker({ call, qbit, ensureRoom, ensureTracked, notify, 
           await qbit('/api/v2/torrents/delete', { method: 'POST', form: { hashes: p.hash, deleteFiles: 'true' } }).catch(() => {});
           p.parsed = []; await save(); return describe(p);
         }
-        return { id, state: 'listing', title: p.title, since: p.created };
+        return { id, state: 'listing', title: p.title, since: p.created, slow: Date.now() - p.created > 30000 };
       }
       p.files = files.map((f, i) => ({ index: f.index ?? i, name: f.name, size: f.size }));
       await zero(p.hash).catch(() => {}); await save();
     }
     if (!p.parsed) {
-      let seriesId = null;
-      if (p.tmdbId) { const all = await S('/series').catch(() => []); seriesId = all.find((s) => s.tmdbId === p.tmdbId)?.id || null; }
-      const vids = p.files.filter((f) => VIDEO.test(f.name));
-      if (!vids.length) {
-        // Nothing to pick: say why instead of an empty list, and drop the paused torrent
-        p.state = 'failed'; p.error = 'This release has no video files (it looks like books, music or a game). Pick another release.';
-        await qbit('/api/v2/torrents/delete', { method: 'POST', form: { hashes: p.hash, deleteFiles: 'true' } }).catch(() => {});
-        p.parsed = []; await save(); return describe(p);
-      }
-      const out = [];
-      for (let k = 0; k < vids.length; k += 6) out.push(...await Promise.all(vids.slice(k, k + 6).map(async (f) => ({ index: f.index, name: f.name, size: f.size, ...(await parseOne(f.name, seriesId)) }))));
-      seriesId ||= out.find((x) => x.seriesId)?.seriesId || null;
-      // Absolute numbers (13, 14...) become the right season through Sonarr's episode list
-      if (seriesId) {
-        const eps = await S(`/episode?seriesId=${seriesId}`).catch(() => []);
-        for (const f of out) if (f.by === 'name' && f.absolute && !f.extra) {
-          const e = eps.find((x) => x.absoluteEpisodeNumber === f.absolute) || (!f.season ? null : eps.find((x) => x.seasonNumber === f.season && x.episodeNumber === f.absolute));
-          if (e) Object.assign(f, { seriesId, episodeIds: [e.id], season: e.seasonNumber, episodes: [e.episodeNumber], by: 'numbering' });
-        }
-      }
-      p.parsed = out; p.seriesId = seriesId; p.state = p.state === 'listing' ? 'choosing' : p.state; await save();
+      if (!jobs.has(p.id)) jobs.set(p.id, match(p).catch((e) => { log('picker match:', e.message); p.matchError = e.message; }).finally(() => jobs.delete(p.id)));
+      if (!p.parsed) return { id, state: 'matching', title: p.title, files: p.files.length, done: p.matching?.done || 0, total: p.matching?.total || 0, error: p.matchError || null };
     }
     return describe(p);
   }

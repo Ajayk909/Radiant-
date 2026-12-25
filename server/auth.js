@@ -16,15 +16,19 @@ export const GUEST_ROUTES = [
   ['GET', /^\/api\/me$/],
   ['GET', /^\/api\/library\/(movies|tv)$/],
   ['GET', /^\/api\/files$/],
-  ['GET', /^\/api\/stream$/],
-  ['GET', /^\/api\/audio\/music$/], ['GET', /^\/api\/audio\/cover$/],
+  ['GET', /^\/api\/stream$/], ['GET', /^\/api\/download$/], ['GET', /^\/api\/watch$/], ['GET', /^\/api\/skip$/],
+  ['GET', /^\/api\/audio\/music$/], ['GET', /^\/api\/audio\/cover$/], ['GET', /^\/api\/lyrics$/],
+  ['GET', /^\/api\/books$/], ['GET', /^\/api\/books\/(cover|file|page)$/],
   ['POST', /^\/api\/vlc$/],
+  // Their own profile (continue watching, history) and asking the owner for a title
+  ['GET', /^\/api\/progress$/], ['POST', /^\/api\/progress$/], ['GET', /^\/api\/profile$/], ['POST', /^\/api\/profile\/forget$/],
+  ['GET', /^\/api\/asks$/], ['GET', /^\/api\/asks\/search$/], ['POST', /^\/api\/asks$/], ['DELETE', /^\/api\/asks\/[a-f0-9]{10}$/],
 ];
 export const guestMay = (method, p) => GUEST_ROUTES.some(([m, re]) => (m === method || (m === 'GET' && method === 'HEAD')) && re.test(p));
 
 // The libraries a share can include, and the folders under /data/media each one covers.
-export const LIBRARIES = { movies: 'Movies', tv: 'Shows', anime: 'Anime', music: 'Music' };
-export const FOLDERS = { movies: ['media/movies'], tv: ['media/tv'], anime: ['media/anime'], music: ['media/music'] };
+export const LIBRARIES = { movies: 'Movies', tv: 'Shows', anime: 'Anime', music: 'Music', books: 'Books' };
+export const FOLDERS = { movies: ['media/movies'], tv: ['media/tv'], anime: ['media/anime'], music: ['media/music'], books: ['media/books'] };
 
 export default function auth({ secret, password, adminName = 'admin', mock = false }) {
   let db = null;
@@ -58,7 +62,7 @@ export default function auth({ secret, password, adminName = 'admin', mock = fal
     const u = (await load()).users.find((x) => x.id === s.u);
     // A revoked, expired or changed guest is signed out at once
     if (!u || u.disabled || (u.expires && u.expires < Date.now()) || (u.v || 0) !== s.v) return null;
-    return { id: u.id, name: u.name, role: u.role, libraries: u.libraries || [], expires: u.expires || null };
+    return { id: u.id, name: u.name, role: u.role, libraries: u.libraries || [], expires: u.expires || null, share: u.share || null };
   }
 
   async function login(name, pw) {

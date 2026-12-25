@@ -1,4 +1,4 @@
-# Add this service to the stack (D:\media-stack). The radiant folder sits next to it: D:\media-stack\radiant
+# Add this service to the stack (D:\radiant-stack). The radiant folder sits next to it: D:\radiant-stack\radiant
 services:
   radiant:
     build: ./radiant

@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { CaretLeft, Check, Copy, ShareNetwork, UserMinus, UsersThree, Timer, Lock } from '@phosphor-icons/react';
+import { CaretLeft, Check, Copy, DownloadSimple, ShareNetwork, UserMinus, UsersThree, Timer, Lock } from '@phosphor-icons/react';
 import { api } from '../api.js';
 import { useApp } from '../App.jsx';
 import { load, useData } from '../lib/data.js';
 import { copyText } from '../lib/vlc.js';
 import Sheet from './Sheet.jsx';
+import { Friends, OwnerAsks } from './People.jsx';
 
-const LIBS = [['movies', 'Movies'], ['tv', 'Shows'], ['anime', 'Anime'], ['music', 'Music']];
+const LIBS = [['movies', 'Movies'], ['tv', 'Shows'], ['anime', 'Anime'], ['music', 'Music'], ['books', 'Books']];
 const HOW_LONG = [[1, '1 day'], [7, '1 week'], [30, '1 month'], [90, '3 months'], [365, '1 year'], [0, 'No end']];
 const WHERE = [['plex', 'Plex', 'They sign in with their own Plex account'], ['jellyfin', 'Jellyfin', 'They make a Jellyfin account'], ['radiant', 'Radiant', 'A guest view of Radiant: library and players only']];
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -25,12 +26,12 @@ function CopyLine({ label, url, hint }) {
 
 function ShareSheet({ onClose }) {
   const { say } = useApp();
-  const [name, setName] = useState(''), [libs, setLibs] = useState(['movies', 'tv']), [days, setDays] = useState(30), [where, setWhere] = useState(['plex', 'jellyfin', 'radiant']);
+  const [name, setName] = useState(''), [libs, setLibs] = useState(['movies', 'tv']), [days, setDays] = useState(30), [where, setWhere] = useState(['plex', 'jellyfin', 'radiant']), [dl, setDl] = useState(true);
   const [busy, setBusy] = useState(false), [err, setErr] = useState(null), [made, setMade] = useState(null);
   const flip = (xs, set, k) => set(xs.includes(k) ? xs.filter((x) => x !== k) : [...xs, k]);
   const create = async (e) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    try { const s = await api('/share', { method: 'POST', body: { name: name.trim(), libraries: libs, days, servers: where } }); setMade(s); load('/shares').catch(() => {}); say('ok', `Made the invite for ${s.name}.`); }
+    try { const s = await api('/share', { method: 'POST', body: { name: name.trim(), libraries: libs, days, servers: where, downloads: dl } }); setMade(s); load('/shares').catch(() => {}); say('ok', `Made the invite for ${s.name}.`); }
     catch (x) { setErr(x.message); } finally { setBusy(false); }
   };
   return (
@@ -38,7 +39,7 @@ function ShareSheet({ onClose }) {
       {made ? (
         <div className="share-made">
           <p>Send {made.name} {made.wizarr && made.radiant ? 'these links' : 'this link'}. {made.expires ? <>Access ends on {day(made.expires)}.</> : 'Access has no end date. You can revoke it any time.'}</p>
-          {made.wizarr && <CopyLine label="Plex and Jellyfin" url={made.wizarr.url} hint="Opens a page where they sign in with Plex or make a Jellyfin account. Downloads and sync stay off." />}
+          {made.wizarr && <CopyLine label="Plex and Jellyfin" url={made.wizarr.url} hint={`Opens a page where they sign in with Plex or make a Jellyfin account.${made.downloads ? '' : ' Downloads stay off.'}`} />}
           {made.radiant && <CopyLine label="Radiant" url={made.radiant.url} hint="Opens Radiant's guest view, where they pick a name and a password." />}
           <p className="tip"><Lock size={20} weight="duotone" />The links open only on your Wi-Fi, or anywhere once this PC is shared with them in Tailscale. Radiant&rsquo;s Sharing page shows how.</p>
           <div className="ask-do"><button className="btn lit" onClick={onClose} data-autofocus>Done</button></div>
@@ -58,7 +59,8 @@ function ShareSheet({ onClose }) {
               <label key={k} className={`tick where-opt ${where.includes(k) ? 'on' : ''}`}><input type="checkbox" checked={where.includes(k)} onChange={() => flip(where, setWhere, k)} /><span><b>{l}</b><small className="soft">{hint}</small></span></label>
             ))}</div>
           </fieldset>
-          <p className="soft share-rules">Watch only: they can&rsquo;t download, request, search for releases, or see your downloads, apps or settings.</p>
+          <label className="tick where-opt"><input type="checkbox" checked={dl} onChange={(e) => setDl(e.target.checked)} /><span><b>Let them save to their device</b><small className="soft">A Save button in Radiant, and Jellyfin&rsquo;s Download button. You can switch it off later.</small></span></label>
+          <p className="soft share-rules">They can&rsquo;t request, search for releases, delete anything, or see your downloads, apps or settings.</p>
           {err && <div className="note err" role="alert">{err}</div>}
           <div className="ask-do"><button type="button" className="btn tile" onClick={onClose}>Cancel</button><button className="btn lit" disabled={busy || !name.trim() || !libs.length || !where.length}><ShareNetwork size={18} />{busy ? 'Making the invite' : 'Make the invite'}</button></div>
         </form>
@@ -68,7 +70,13 @@ function ShareSheet({ onClose }) {
 }
 
 function Share({ s, onRevoke }) {
-  const [sure, setSure] = useState(false), [busy, setBusy] = useState(false);
+  const { say } = useApp();
+  const [sure, setSure] = useState(false), [busy, setBusy] = useState(false), [dl, setDl] = useState(s.downloads !== false), [dlBusy, setDlBusy] = useState(false);
+  const flipDl = async (on) => {
+    setDlBusy(true); setDl(on);
+    try { await api(`/shares/${s.id}/downloads`, { method: 'POST', body: { on } }); say('ok', on ? `${s.name} can save to their device now.` : `${s.name} can't save to their device anymore.`); load('/shares').catch(() => {}); }
+    catch (e) { setDl(!on); say('err', e.message); } finally { setDlBusy(false); }
+  };
   const who = [...(s.accounts || []).map((a) => `${a.name} ${a.server === 'radiant' ? 'in' : 'on'} ${({ plex: 'Plex', jellyfin: 'Jellyfin', radiant: 'Radiant' })[a.server] || a.server}`), ...(s.radiant?.joined || []).map((n) => `${n} in Radiant`)];
   const go = async () => { setBusy(true); await onRevoke(s).finally(() => setBusy(false)); };
   return (
@@ -78,6 +86,7 @@ function Share({ s, onRevoke }) {
         <h3>{s.name}</h3>
         <p className="soft">{list(s.libraries.map((l) => LIBS.find(([k]) => k === l)?.[1] || l))}{' · '}{s.expired ? 'Expired' : s.expires ? `Until ${day(s.expires)}` : 'No end date'}</p>
         <p className="share-who">{who.length ? <>Using it: {list(who)}</> : s.invite?.status === 'gone' ? 'The invite link was removed.' : 'Hasn’t opened the invite yet.'}</p>
+        <label className="tick share-dl"><input type="checkbox" checked={dl} disabled={dlBusy || s.expired} onChange={(e) => flipDl(e.target.checked)} /><span><DownloadSimple size={15} weight="bold" /> Can save to their device</span></label>
         {!who.length && (s.invite?.url || s.radiant?.url) && <div className="share-links">{s.invite?.url && <CopyLine label="Plex and Jellyfin" url={s.invite.url} hint="" />}{s.radiant?.url && <CopyLine label="Radiant" url={s.radiant.url} hint="" />}</div>}
       </div>
       <div className="share-do">
@@ -107,7 +116,9 @@ export default function Shared() {
       {error && <div className="note">{error}</div>}
       {!data && !error ? <ul className="shares"><li className="share tile bone" /><li className="share tile bone" /></ul>
         : data?.length ? <ul className="shares">{data.map((s) => <Share key={s.id} s={s} onRevoke={revoke} />)}</ul>
-        : !error && <div className="empty"><UsersThree size={44} weight="duotone" /><h3>Not shared with anyone</h3><p>Share your library and they can watch what you pick, for as long as you pick. They never see downloads, requests or settings.</p><button className="btn lit" onClick={() => setMaking(true)}><ShareNetwork size={18} />Share library</button></div>}
+        : !error && <div className="empty"><UsersThree size={44} weight="duotone" /><h3>Not shared with anyone</h3><p>Share your library and they can watch what you pick, for as long as you pick. They never see downloads or settings. They can ask you for a title, and you decide.</p><button className="btn lit" onClick={() => setMaking(true)}><ShareNetwork size={18} />Share library</button></div>}
+      <OwnerAsks />
+      <Friends />
       <section className="block reach">
         <h2><Timer size={22} weight="duotone" />How guests reach you</h2>
         <ul className="steps">

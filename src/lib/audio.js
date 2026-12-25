@@ -87,7 +87,7 @@ el.addEventListener('playing', () => set({ waiting: false }));
 el.addEventListener('timeupdate', () => { if (Math.abs(el.currentTime - s.time) > 0.2) set({ time: el.currentTime }); if (Date.now() - savedAt > 8000) { savedAt = Date.now(); keepPlace(); } });
 el.addEventListener('durationchange', () => Number.isFinite(el.duration) && set({ length: el.duration }));
 el.addEventListener('ended', () => next(true));
-el.addEventListener('error', () => el.getAttribute('src') && set({ playing: false, waiting: false, error: "This browser can't play that file. Try it in VLC from the Media Stack app." }));
+el.addEventListener('error', () => el.getAttribute('src') && set({ playing: false, waiting: false, error: "This browser can't play that file. Try it in VLC from Radiant's Windows app." }));
 addEventListener('pagehide', keepPlace);
 if ('mediaSession' in navigator) for (const [k, f] of [['play', toggle], ['pause', toggle], ['nexttrack', () => next()], ['previoustrack', previous], ['seekbackward', () => skip(-15)], ['seekforward', () => skip(30)]]) { try { navigator.mediaSession.setActionHandler(k, f); } catch { /* not supported */ } }
 export const clock = (t) => { if (!Number.isFinite(t)) return '0:00'; const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = String(Math.floor(t % 60)).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
