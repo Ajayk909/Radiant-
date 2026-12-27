@@ -45,12 +45,6 @@ sub init()
     end for
     m.navAt = 0
     m.inNav = false
-    tip = NewLabel("Medium", 22, Ink().ink3)
-    tip.text = "★ on the remote: Search"
-    tip.width = 400
-    tip.horizAlign = "right"
-    tip.translation = [1424, 134]
-    m.nav.appendChild(tip)
 
     m.top.findNode("bdTimer").observeField("fire", "loadBackdrop")
     m.top.findNode("giveUp").observeField("fire", "build")
