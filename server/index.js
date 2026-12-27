@@ -424,12 +424,13 @@ const IX_FOR = { movies: 'movies', music: 'music', anime: 'anime', games: 'games
 // Book searches for manga and manhwa also look in comics (7030), which is where Nyaa and the like file them
 const BOOKISH = /\b(manga|manhwa|manhua|webtoon|light novel|comic|vol(ume)?\.?\s*\d)/i;
 // One Prowlarr search, tidied for the browser
-async function searchOnce(q, stream, subKey) {
+async function searchOnce(q, stream, subKey, onlyIds) {
   const sub = { pc: ['4050'], console: ['1000'] }[stream === 'games' && subKey], cats = sub || CATS[stream] || [];
   const query = new URLSearchParams({ query: String(q || ''), type: 'search', limit: '100' });
   for (const c of cats) query.append('categories', c);
   if (stream === 'books' && BOOKISH.test(String(q || ''))) query.append('categories', '7030');
-  if (IX_FOR[stream]) { const ids = await ix.forCategory(IX_FOR[stream]).catch(() => []); for (const id of ids) query.append('indexerIds', String(id)); }
+  if (onlyIds) for (const id of onlyIds) query.append('indexerIds', String(id));
+  else if (IX_FOR[stream]) { const ids = await ix.forCategory(IX_FOR[stream]).catch(() => []); for (const id of ids) query.append('indexerIds', String(id)); }
   const d = await call('prowlarr', `/api/v1/search?${query}`);
   return d.map((r) => ({
     guid: r.guid, indexerId: r.indexerId, title: r.title, indexer: r.indexer, size: r.size, hash: infoHash(r),
@@ -438,12 +439,15 @@ async function searchOnce(q, stream, subKey) {
   })).filter((r) => r.protocol === 'torrent');
 }
 
-// A title's IMDb ID (TorBox searches by it), through Seerr
-const imdbMemo = new Map();
-async function imdbOf(kind, tmdbId) {
-  const k = `${kind}:${tmdbId}`;
-  if (!imdbMemo.has(k)) imdbMemo.set(k, call('seerr', `/api/v1/${kind === 'tv' ? 'tv' : 'movie'}/${tmdbId}`).then((d) => d?.externalIds?.imdbId || null).catch(() => { imdbMemo.delete(k); return null; }));
-  return imdbMemo.get(k);
+// A quick search for TorBox: every indexer at once, each on its own, keeping whatever has answered after `ms`.
+// Slow indexers don't hold the list up (TorBox's own search service was shut down, so the indexers are the catalogue).
+async function searchQuick(qs, stream, ms = 12000) {
+  let ids = IX_FOR[stream] ? await ix.forCategory(IX_FOR[stream]).catch(() => []) : [];
+  if (!ids.length) ids = (await call('prowlarr', '/api/v1/indexer').catch(() => [])).filter((i) => i.enable && i.protocol === 'torrent').map((i) => i.id);
+  const got = [];
+  const jobs = qs.flatMap((q) => (ids.length ? ids.map((id) => [q, [id]]) : [[q, null]])).map(([q, only]) => searchOnce(q, stream, null, only).then((xs) => { got.push(...xs); }).catch(() => {}));
+  await Promise.race([Promise.allSettled(jobs), new Promise((r) => setTimeout(r, ms))]);
+  return got;
 }
 
 // A show's seasons and names, for placing releases: TMDB (through Seerr), and AniList's names for anime
@@ -469,20 +473,27 @@ async function showInfo(tmdbId, anime) {
 app.get('/api/releases', wrap(async (req) => {
   const stream = String(req.query.stream || '');
   const placed = req.query.place === '1' && ['tv', 'anime'].includes(stream) && /^\d+$/.test(String(req.query.tmdbId || ''));
-  // TorBox search: only what TorBox already has (instant), straight from TorBox, no indexers
+  // TorBox list: only releases TorBox already has cached (instant play, full-speed save), from a quick indexer search
   if (req.query.source === 'torbox') {
     const tmdbId = /^\d+$/.test(String(req.query.tmdbId || '')) ? Number(req.query.tmdbId) : null;
-    const kind = ['tv', 'anime'].includes(stream) && req.query.mediaType !== 'movie' ? 'tv' : 'movie';
     let xs;
-    if (MOCK) xs = mock.releases(req.query.q, stream, placed && req.query).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, guid: 'tb:' + r.guid, indexer: 'TorBox', cached: true, hash: crypto.createHash('sha1').update(r.guid || r.title).digest('hex') }));
+    if (MOCK) xs = mock.releases(req.query.q, stream, placed && req.query).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, cached: true, hash: crypto.createHash('sha1').update(r.guid || r.title).digest('hex') }));
     else {
-      const imdb = tmdbId ? await imdbOf(kind, tmdbId).catch(() => null) : null;
+      if (!(await tbx.key())) throw new HttpError(409, 'TorBox is not set up. Add your API key in Settings → TorBox.');
+      const info = placed ? await showInfo(tmdbId, stream === 'anime') : null;
+      const name = info?.name || String(req.query.q || ''), pad = (n) => String(n).padStart(2, '0');
       const season = /^\d+$/.test(req.query.season || '') ? Number(req.query.season) : null, episode = season && /^\d+$/.test(req.query.episode || '') ? Number(req.query.episode) : null;
-      xs = await tbx.search({ imdb, tmdb: tmdbId, kind, query: String(req.query.q || ''), season, episode });
+      const qs = [name];
+      if (placed && season) qs.push(episode ? `${name} S${pad(season)}E${pad(episode)}` : `${name} S${pad(season)}`);
+      const found = await searchQuick(qs, stream);
+      const byHash = new Map(); for (const r of found) if (r.hash && !byHash.has(r.hash)) byHash.set(r.hash, r);
+      const hot = new Set(await tbx.cached([...byHash.keys()]).catch(() => []));
+      xs = [...byHash.values()].filter((r) => hot.has(r.hash)).map((r) => ({ ...r, cached: true }));
+      if (placed) return withPlaces(xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) })), info, req.query, stream);
     }
     if (stream === 'anime' || stream === 'tv') xs = xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
     if (!placed) return best.rank(xs.sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 100), stream);
-    return withPlaces(xs, MOCK ? mock.showInfo() : await showInfo(tmdbId, stream === 'anime'), req.query, stream);
+    return withPlaces(xs, mock.showInfo(), req.query, stream);
   }
   if (MOCK) {
     const xs = mock.releases(req.query.q, stream, placed && req.query).map((r) => ({ ...r, hash: r.hash || crypto.createHash('sha1').update(r.guid || r.title).digest('hex') })).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
