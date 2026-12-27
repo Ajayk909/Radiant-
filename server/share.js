@@ -13,7 +13,7 @@ const fail = (status, msg) => Object.assign(new Error(msg), { status });
 // Library names on Plex and Jellyfin for each kind Radiant offers
 const SERVER_NAMES = { movies: ['movies', 'films'], tv: ['tv shows', 'shows', 'tv'], anime: ['anime'], music: ['music'], books: ['books'] };
 
-export default function share({ users, jellyfin, log = console.log }) {
+export default function share({ users, jellyfin, guestBase = () => null, log = console.log }) {
   const W = { url: env('WIZARR_URL', 'http://wizarr:5690'), key: env('WIZARR_API_KEY') };
   let db = null;
   const load = async () => (db ??= await fs.readFile(FILE, 'utf8').then(JSON.parse).catch(() => ({ shares: [] })));
@@ -30,6 +30,8 @@ export default function share({ users, jellyfin, log = console.log }) {
 
   // Where people open things: the Tailscale name when there is one (works at home and away), else the LAN address
   const base = (port, req) => {
+    // The guest view's public link (Tailscale Funnel), when one is set: invites then work without Tailscale
+    if (port === 3001 && guestBase()) return guestBase();
     const ts = env('TAILSCALE_HOST');
     if (ts) return port === 443 ? `https://${ts}` : `https://${ts}:${port}`;
     const host = env('LAN_IP') || req?.hostname || 'localhost';
@@ -90,7 +92,7 @@ export default function share({ users, jellyfin, log = console.log }) {
       const usedBy = i ? accountsFor(i, accounts) : [];
       const g = guests.filter((x) => x.share === s.id);
       return {
-        id: s.id, name: s.name, created: s.created, expires: s.expires, expired: !!(s.expires && s.expires < now), libraries: s.libraries, servers: s.servers, downloads: s.downloads !== false,
+        id: s.id, name: s.name, created: s.created, expires: s.expires, expired: !!(s.expires && s.expires < now), libraries: s.libraries, servers: s.servers, downloads: s.downloads !== false, torbox: s.torbox !== false, tbDaily: Number.isFinite(s.tbDaily) ? s.tbDaily : 10,
         invite: s.wizarr ? { url: s.wizarr.url, status: i ? i.status || (i.used_at ? 'used' : 'pending') : 'gone' } : null,
         radiant: s.radiant ? { url: s.radiant.url, joined: g.filter((x) => x.name).map((x) => x.name) } : null,
         accounts: usedBy.map((a) => ({ name: a.username, server: a.server_type || a.server })),
@@ -141,6 +143,23 @@ export default function share({ users, jellyfin, log = console.log }) {
     s.downloads = !!on; await save();
     return { ok: true, downloads: s.downloads };
   }
+  // TorBox for a share's guests: streaming and saving to their own device through the owner's TorBox (on by default),
+  // with a daily cap on new items so one person can't use up the plan
+  async function torboxFor(id) {
+    await load();
+    const s = db.shares.find((x) => x.id === id);
+    if (!s || (s.expires && s.expires < Date.now())) return { on: false, daily: 0 };
+    return { on: s.torbox !== false, daily: Number.isFinite(s.tbDaily) ? s.tbDaily : 10 };
+  }
+  async function setTorbox(id, { on, daily } = {}) {
+    await load();
+    const s = db.shares.find((x) => x.id === id);
+    if (!s) throw fail(404, 'That share is gone.');
+    if (typeof on === 'boolean') s.torbox = on;
+    if ([3, 5, 10, 20, 50].includes(Number(daily))) s.tbDaily = Number(daily);
+    await save();
+    return { ok: true, torbox: s.torbox !== false, tbDaily: Number.isFinite(s.tbDaily) ? s.tbDaily : 10 };
+  }
   // The Jellyfin accounts whose share allows downloads, so Jellyfin's own Download button works for them
   async function jellyfinDownloaders() {
     const all = await list();
@@ -153,5 +172,5 @@ export default function share({ users, jellyfin, log = console.log }) {
     for (const s of db.shares.filter((x) => x.expires && x.expires < Date.now())) await revoke(s.id).catch((e) => log('share expiry:', e.message));
   }
 
-  return { options, create, list, revoke, sweep, base, allowsDownloads, setDownloads, jellyfinDownloaders };
+  return { options, create, list, revoke, sweep, base, allowsDownloads, setDownloads, torboxFor, setTorbox, jellyfinDownloaders };
 }

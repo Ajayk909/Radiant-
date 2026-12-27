@@ -174,7 +174,7 @@ function groupsOf(items, season, sort) {
 // For a show (tmdbId), a season and episode picker narrows the search and puts every result in its place.
 export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnShown = false, smart = true, source = 'indexers', onIndexers }) {
   const fromTb = source === 'torbox';
-  const { say, pickEpisodes } = useApp(), [gate, vpnSheet] = useVpnGate();
+  const { say, pickEpisodes, guest } = useApp(), [gate, vpnSheet] = useVpnGate();
   const show = smart && mediaType === 'tv' && tmdbId && (stream === 'tv' || stream === 'anime'), anime = stream === 'anime';
   const [season, setSeason] = useState('all'), [mode, setMode] = useState('season'), [episode, setEpisode] = useState(1), [seasons, setSeasons] = useState(null), [more, setMore] = useState(false);
   const [d, setD] = useState({ key: '', items: [], error: null });
@@ -210,7 +210,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
       })
       .catch((e) => live && setD({ key, items: [], error: e.message }));
     load();
-    api('/disk').then((x) => live && setDisk(x)).catch(() => {});
+    if (!guest) api('/disk').then((x) => live && setDisk(x)).catch(() => {});
     return () => { live = false; clearTimeout(pollT); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // TorBox list: the real audio and subtitle languages of the top releases, read from the files (filled in as they come)
@@ -289,11 +289,11 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
           </select><CaretDown size={13} weight="bold" />
         </label>
       )}
-      {disk?.free != null && <span className="rel-disk">{fmtBytes(disk.free)} free on the download drive</span>}
+      {!guest && disk?.free != null && <span className="rel-disk">{fmtBytes(disk.free)} free on the download drive</span>}
     </div>
   );
   const row = (r, i) => {
-    const big = disk?.free != null && r.size > disk.free, tight = !big && disk?.free != null && r.size + 10 * 1024 ** 3 > disk.free, st = sent[r.guid];
+    const big = !guest && disk?.free != null && r.size > disk.free, tight = !big && !guest && disk?.free != null && r.size + 10 * 1024 ** 3 > disk.free, st = sent[r.guid];
     const tidy = r.place?.label ? `${r.place.label}${r.place.sure ? '' : ' (probably)'}` : null;
     return (
       <article className={`rel tile ${r.trust === 'low' ? 'low' : ''} ${picks.has(r.guid) ? 'best' : ''}`} key={r.guid + i} style={{ '--i': Math.min(i, 14) }}>
@@ -319,7 +319,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
           {r.info && <PicButton info={r.info} on={!!shown[r.guid]} toggle={() => setShown((o) => ({ ...o, [r.guid]: !o[r.guid] }))} />}
           {fromTb ? <>
             <button className="btn round tb-btn hot tb-play" onClick={() => { setTbMode('play'); setTbOpen(r); }} aria-label={`Stream ${r.title} from TorBox`} title="Stream now, straight from TorBox"><Lightning size={20} weight="fill" /></button>
-            <button className="btn round lit" onClick={() => { setTbMode('save'); setTbOpen(r); }} aria-label={`Save ${r.title} to your library`} title="Save to your library at full speed, no seeding"><DownloadSimple size={20} weight="bold" /></button>
+            <button className="btn round lit" onClick={() => { setTbMode(guest ? 'device' : 'save'); setTbOpen(r); }} aria-label={guest ? `Download ${r.title} to this device` : `Save ${r.title} to your library`} title={guest ? 'Download to this device, straight from TorBox' : 'Save to your library at full speed, no seeding'}><DownloadSimple size={20} weight="bold" /></button>
           </> : <>
           {(r.place ? ['season', 'complete', 'batch'].includes(r.place.kind) : r.pack) && st !== 'done' && <button className="btn tile small rel-pick" onClick={() => gate((vpnOk) => pickEpisodes({ downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, title: r.title, tmdbId, stream, vpnOk }))} title="See the episodes in this release and download only the ones you tick"><ListChecks size={17} />Pick episodes</button>}
           {tb?.connected && <button className={`btn round tb-btn ${cached.has(r.hash) ? 'hot' : ''}`} onClick={() => { setTbMode('choose'); setTbOpen(r); }} aria-label={cached.has(r.hash) ? `Cached on TorBox: play or save ${r.title}` : `Send ${r.title} to TorBox`} title={cached.has(r.hash) ? 'Cached on TorBox: play now or save at full speed' : 'Not cached: TorBox fetches it first'}><Lightning size={19} weight={cached.has(r.hash) ? 'fill' : 'bold'} /></button>}
@@ -343,10 +343,10 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
     </>
   );
   if (loading) return <div className="rels">{head}<div className="searching" role="status"><Lottie name="loader" size={130} /><p>{show && season !== 'all' ? 'Searching a few ways at once for what you picked.' : 'Asking your indexers. This usually takes about ten seconds.'}</p></div></div>;
-  if (d.error && fromTb) return <div className="rels">{head}<div className="empty"><h3>TorBox search didn&rsquo;t work</h3><p>{d.error}</p>{/set up|api key|accept/i.test(d.error) ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
+  if (d.error && fromTb) return <div className="rels">{head}<div className="empty"><h3>TorBox search didn&rsquo;t work</h3><p>{d.error}</p>{/set up|api key|accept/i.test(d.error) && !guest ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : onIndexers && <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
   if (d.error) return <div className="rels">{head}<div className="note err"><b>The search didn&rsquo;t finish.</b> {d.error}</div></div>;
   if (!d.items.length && fromTb && moreTb) return <div className="rels">{head}<div className="empty"><h3>Still looking</h3><p>Your indexers are slow to answer this one. Cached copies show here as soon as they arrive.</p></div></div>;
-  if (!d.items.length && fromTb) return <div className="rels">{head}<div className="empty"><h3>{d.error ? 'TorBox search didn’t work' : 'Not on TorBox yet'}</h3><p>{d.error || 'TorBox has no cached copy of this one. Your indexers can still find it.'}</p>{/set up|api key/i.test(d.error || '') ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
+  if (!d.items.length && fromTb) return <div className="rels">{head}<div className="empty"><h3>{d.error ? 'TorBox search didn’t work' : 'Not on TorBox yet'}</h3><p>{d.error || (onIndexers ? 'TorBox has no cached copy of this one. Your indexers can still find it.' : 'TorBox has no cached copy of this one yet. Try again later, or ask the owner for it.')}</p>{/set up|api key/i.test(d.error || '') && !guest ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : onIndexers && <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
   if (!d.items.length) return <div className="rels">{head}<div className="empty"><h3>Nothing found</h3><p>Try fewer words, or leave out the year. If this keeps happening, run the indexer finder in Settings.</p><a className="btn tile small" href="#/indexers">Indexers</a></div></div>;
   const block = (title, xs, note) => xs.length > 0 && <section className="rel-group" key={title}><h3>{title}<small>{xs.length}</small></h3>{note && <p className="soft">{note}</p>}{xs.map(row)}</section>;
   return (

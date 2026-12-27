@@ -61,12 +61,22 @@ for (const [label, port] of [['main address', PORT], ['guest address', GUEST]]) 
     const refused = [], wrong = [];
     for (const [m, raw] of ROUTES) {
       const p = fill(raw), r = await call(port, m, p, cookie);
+      // Releases: guests may only ask for TorBox's cached list, never the indexers (checked just below)
+      if (p === '/api/releases') { if (r.status !== 403) wrong.push(`${m} ${p} (indexers) -> ${r.status}`); continue; }
       if (guestMay(m, p)) { if (r.status === 403 && !/files|stream|vlc|cover|books/.test(p)) // books need the Books library shared
         wrong.push(`${m} ${p} -> ${r.status} (should be allowed)`); continue; }
       if (r.status === 403) refused.push(p); else wrong.push(`${m} ${p} -> ${r.status}`);
     }
     assert.deepEqual(wrong, [], 'routes a guest could reach');
     assert.ok(refused.length > 55, `${refused.length} routes refused`);
+  });
+  test(`guest can search TorBox but not the indexers (${label})`, async () => {
+    const cookie = await signIn(port, 'Testguest', GUEST_PW);
+    assert.equal((await call(port, 'GET', '/api/releases?q=dune&stream=movies', cookie)).status, 403, 'indexer releases');
+    assert.equal((await call(port, 'GET', '/api/releases?q=dune&stream=movies&source=raw', cookie)).status, 403, 'any other source');
+    assert.equal((await call(port, 'GET', '/api/releases?q=dune&stream=movies&source=torbox', cookie)).status, 200, 'TorBox list');
+    for (const p of ['/api/torbox/key', '/api/torbox/save']) assert.equal((await call(port, 'POST', p, cookie)).status, 403, p);
+    assert.equal((await call(port, 'GET', '/api/torbox/jobs', cookie)).status, 403, 'TorBox jobs');
   });
 }
 

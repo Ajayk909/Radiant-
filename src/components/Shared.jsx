@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CaretLeft, Check, Copy, DownloadSimple, ShareNetwork, UserMinus, UsersThree, Timer, Lock } from '@phosphor-icons/react';
+import { CaretLeft, Check, Copy, DownloadSimple, ShareNetwork, UserMinus, UsersThree, Timer, Lock, Lightning, Globe } from '@phosphor-icons/react';
 import { api } from '../api.js';
 import { useApp } from '../App.jsx';
 import { load, useData } from '../lib/data.js';
@@ -60,7 +60,7 @@ function ShareSheet({ onClose }) {
             ))}</div>
           </fieldset>
           <label className="tick where-opt"><input type="checkbox" checked={dl} onChange={(e) => setDl(e.target.checked)} /><span><b>Let them save to their device</b><small className="soft">A Save button in Radiant, and Jellyfin&rsquo;s Download button. You can switch it off later.</small></span></label>
-          <p className="soft share-rules">They can&rsquo;t request, search for releases, delete anything, or see your downloads, apps or settings.</p>
+          <p className="soft share-rules">They see the whole catalogue and what you shared. With TorBox on, they can stream and download cached releases to their own device. They can<p className="soft share-rules">They can&rsquo;t request, search for releases, delete anything, or see your downloads, apps or settings.</p>rsquo;t use your indexers, delete anything, or see your downloads, apps or settings.</p>
           {err && <div className="note err" role="alert">{err}</div>}
           <div className="ask-do"><button type="button" className="btn tile" onClick={onClose}>Cancel</button><button className="btn lit" disabled={busy || !name.trim() || !libs.length || !where.length}><ShareNetwork size={18} />{busy ? 'Making the invite' : 'Make the invite'}</button></div>
         </form>
@@ -77,6 +77,12 @@ function Share({ s, onRevoke }) {
     try { await api(`/shares/${s.id}/downloads`, { method: 'POST', body: { on } }); say('ok', on ? `${s.name} can save to their device now.` : `${s.name} can't save to their device anymore.`); load('/shares').catch(() => {}); }
     catch (e) { setDl(!on); say('err', e.message); } finally { setDlBusy(false); }
   };
+  const [tb, setTb] = useState(s.torbox !== false), [tbDaily, setTbDaily] = useState(s.tbDaily || 10), [tbBusy, setTbBusy] = useState(false);
+  const setTorbox = async (body) => {
+    setTbBusy(true);
+    try { const r = await api(`/shares/${s.id}/torbox`, { method: 'POST', body }); setTb(r.torbox); setTbDaily(r.tbDaily); say('ok', r.torbox ? `${s.name} can stream and download from TorBox (${r.tbDaily} a day).` : `${s.name} can't use TorBox anymore.`); load('/shares').catch(() => {}); }
+    catch (e) { say('err', e.message); } finally { setTbBusy(false); }
+  };
   const who = [...(s.accounts || []).map((a) => `${a.name} ${a.server === 'radiant' ? 'in' : 'on'} ${({ plex: 'Plex', jellyfin: 'Jellyfin', radiant: 'Radiant' })[a.server] || a.server}`), ...(s.radiant?.joined || []).map((n) => `${n} in Radiant`)];
   const go = async () => { setBusy(true); await onRevoke(s).finally(() => setBusy(false)); };
   return (
@@ -87,6 +93,10 @@ function Share({ s, onRevoke }) {
         <p className="soft">{list(s.libraries.map((l) => LIBS.find(([k]) => k === l)?.[1] || l))}{' · '}{s.expired ? 'Expired' : s.expires ? `Until ${day(s.expires)}` : 'No end date'}</p>
         <p className="share-who">{who.length ? <>Using it: {list(who)}</> : s.invite?.status === 'gone' ? 'The invite link was removed.' : 'Hasn’t opened the invite yet.'}</p>
         <label className="tick share-dl"><input type="checkbox" checked={dl} disabled={dlBusy || s.expired} onChange={(e) => flipDl(e.target.checked)} /><span><DownloadSimple size={15} weight="bold" /> Can save to their device</span></label>
+        <div className="share-tb">
+          <label className="tick"><input type="checkbox" checked={tb} disabled={tbBusy || s.expired} onChange={(e) => setTorbox({ on: e.target.checked })} /><span><Lightning size={15} weight="fill" /> Can use TorBox (stream, download to their device)</span></label>
+          {tb && <label className="share-tb-n"><span className="soft">Up to</span><select value={tbDaily} disabled={tbBusy} onChange={(e) => setTorbox({ daily: Number(e.target.value) })} aria-label="TorBox picks a day">{[3, 5, 10, 20, 50].map((n) => <option key={n} value={n}>{n}</option>)}</select><span className="soft">a day</span></label>}
+        </div>
         {!who.length && (s.invite?.url || s.radiant?.url) && <div className="share-links">{s.invite?.url && <CopyLine label="Plex and Jellyfin" url={s.invite.url} hint="" />}{s.radiant?.url && <CopyLine label="Radiant" url={s.radiant.url} hint="" />}</div>}
       </div>
       <div className="share-do">
@@ -95,6 +105,38 @@ function Share({ s, onRevoke }) {
         ) : <button className="btn tile small" onClick={() => setSure(true)}><UserMinus size={16} />Revoke</button>}
       </div>
     </li>
+  );
+}
+
+// The public link (Tailscale Funnel to the guest view): invites use it, so guests need no Tailscale app
+const COUNTRIES = [['CA', 'Canada'], ['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['AU', 'Australia'], ['AE', 'UAE']];
+function PublicLink() {
+  const { say } = useApp(), { data } = useData('/remote', { maxAge: 10000 }), [url, setUrl] = useState(null), [busy, setBusy] = useState(false);
+  const save = async (body, note) => {
+    setBusy(true);
+    try { const r = await api('/remote', { method: 'POST', body }); load('/remote').catch(() => {}); load('/shares').catch(() => {}); setUrl(null); say('ok', note || 'Saved.'); return r; }
+    catch (e) { say('err', e.message); } finally { setBusy(false); }
+  };
+  if (!data) return null;
+  const cur = url ?? (data.publicUrl || data.suggested || ''), cc = data.countries || [];
+  const cmd = `tailscale funnel --bg --https=8443 3001`;
+  return (
+    <section className="block reach public-link">
+      <h2><Globe size={22} weight="duotone" />Public link for guests</h2>
+      <p className="soft">Guests open this in any browser, with no Tailscale app. Only the guest view is on it: your downloads, settings and TorBox key stay private.</p>
+      <ol className="steps">
+        <li>In the Tailscale admin page, turn on <b>Funnel</b> for this PC (Access controls → allow Funnel).</li>
+        <li>On the PC, run this once in PowerShell: <span className="topic"><code>{cmd}</code><button className="btn tile small" onClick={async () => say((await copyText(cmd)) ? 'ok' : 'err', 'Copied.')}><Copy size={15} />Copy</button></span></li>
+        <li>Save the link below. New invites use it from then on.</li>
+      </ol>
+      <div className="tb-key">
+        <input value={cur} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-pc.tailnet.ts.net:8443" aria-label="Public link" spellCheck={false} />
+        <button className="btn lit small" disabled={busy || cur === (data.publicUrl || '')} onClick={() => save({ publicUrl: cur }, cur ? 'Invites now use the public link.' : 'Public link removed.')}><Check size={16} />Save</button>
+      </div>
+      <h3 className="sub">Who can open it</h3>
+      <div className="cc-pick">{COUNTRIES.map(([k, n]) => <label key={k} className="tick"><input type="checkbox" checked={cc.includes(k)} disabled={busy} onChange={(e) => save({ countries: e.target.checked ? [...cc, k] : cc.filter((x) => x !== k) })} /><span>{n}</span></label>)}</div>
+      <p className="soft small-note">{cc.length ? `Only visitors from ${cc.join(', ')} get the sign-in page. Everyone else sees nothing.` : 'Any country can open the sign-in page.'} Wrong passwords are limited to 10 tries in 10 minutes.</p>
+    </section>
   );
 }
 
@@ -117,6 +159,7 @@ export default function Shared() {
       {!data && !error ? <ul className="shares"><li className="share tile bone" /><li className="share tile bone" /></ul>
         : data?.length ? <ul className="shares">{data.map((s) => <Share key={s.id} s={s} onRevoke={revoke} />)}</ul>
         : !error && <div className="empty"><UsersThree size={44} weight="duotone" /><h3>Not shared with anyone</h3><p>Share your library and they can watch what you pick, for as long as you pick. They never see downloads or settings. They can ask you for a title, and you decide.</p><button className="btn lit" onClick={() => setMaking(true)}><ShareNetwork size={18} />Share library</button></div>}
+      <PublicLink />
       <OwnerAsks />
       <Friends />
       <section className="block reach">

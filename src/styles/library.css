@@ -238,3 +238,9 @@ select option:checked { background-color: #3a2f6b; }
 .tb-tracks b { font-weight: 600; padding: 2px 8px; border-radius: 99px; background: rgb(255 255 255 / .07); }
 .tb-tracks b small { opacity: .6; font-weight: 500; }
 .tb-more { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.share-tb { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 6px; }
+.share-tb-n { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.share-tb-n select { background: rgb(0 0 0 / .3); color: inherit; border: 1px solid rgb(255 255 255 / .15); border-radius: 8px; padding: 3px 6px; font: inherit; }
+.share-tb-n option { background: #1b1628; color: #fff; }
+.cc-pick { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0; }
+.public-link .small-note { font-size: 13px; }

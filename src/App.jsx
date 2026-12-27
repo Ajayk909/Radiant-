@@ -74,11 +74,11 @@ export default function App() {
 
   const locked = !!(detail || finder || updating || choose || doomed || film || playerOpen || pick);
   const guest = me?.role === 'guest';
-  const signedIn = () => api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.role === 'guest' && !location.hash.startsWith('#/library')) location.hash = '#/library'; }).catch(() => setAuth(true));
+  const signedIn = () => api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.role === 'guest' && !/^#\/(library|s\/(movies|tv|anime)|$)/.test(location.hash)) location.hash = '#/'; }).catch(() => setAuth(true));
 
   const say = useCallback((kind, msg) => { clearTimeout(timer.current); setToast({ kind, msg, id: Date.now() }); timer.current = setTimeout(() => setToast(null), 4600); }, []);
-  // Guests don't get title pages (they request and download); a card plays straight away
-  const open = useCallback((item, el) => (me?.role === 'guest' ? setChoose(item) : openFrom(el, () => { setFinder(false); setDetail(item); })), [me]);
+  // Everyone opens the same title page; for guests it shows only what they may do (watch, TorBox when allowed)
+  const open = useCallback((item, el) => openFrom(el, () => { setFinder(false); setDetail(item); }), []);
   const close = useCallback(() => closeTo(() => setDetail(null)), []);
 
   // Starts one file in one player. `what` is the title it belongs to.
@@ -123,8 +123,12 @@ export default function App() {
         <div className={`app guest ${opening !== 'off' ? 'waiting' : ''}`} inert={locked ? '' : undefined}>
           <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>Skip to content</a>
           <Nav route={route} guest />
-          <main id="main" tabIndex={-1} className="view">
-            <Suspense fallback={<div className="page wait" />}><Library tab={route.tab} guest /></Suspense>
+          <main key={keyOf(route)} id="main" tabIndex={-1} className="view">
+            <Suspense fallback={<div className="page wait" />}>
+              {route.view === 'home' ? <Home guest />
+                : route.view === 'stream' && streamById(route.id)?.kind === 'video' ? <Stream id={route.id} mood={route.mood} />
+                : <Library tab={route.tab} guest />}
+            </Suspense>
           </main>
           <MiniPlayer />
         </div>

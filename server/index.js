@@ -157,12 +157,37 @@ const users = authKit({ secret: cfg.secret, password: cfg.password, adminName: c
 // Behind Tailscale Serve and Docker, the address and https come from the proxy
 app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 const onGuestPort = (req) => req.socket.localPort === cfg.guestPort;
+// Visitors from the internet (through Funnel) to the guest view: only the countries the owner picked. Home, Tailscale
+// and LAN visitors aren't checked. A failed lookup lets the visitor through rather than locking family out.
+const geoMemo = new Map();
+const publicIp = (ip) => {
+  const a = String(ip || '').replace(/^::ffff:/, '').toLowerCase();
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) return /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(a) ? null : a;
+  // IPv6 (common on Indian mobile networks): skip loopback, link-local, private and Tailscale's own range
+  if (a.includes(':')) return /^(::1?$|fe[89ab]|f[cd]|fd7a:115c:a1e0)/.test(a) ? null : a;
+  return null;
+};
+async function countryOf(ip) {
+  const m = geoMemo.get(ip);
+  if (m && Date.now() - m.at < 24 * 3600e3) return m.cc;
+  const cc = await fetch(`https://ipwho.is/${ip}?fields=success,country_code`, { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((d) => (d.success ? d.country_code : null)).catch(() => null);
+  geoMemo.set(ip, { at: Date.now(), cc }); if (geoMemo.size > 5000) geoMemo.clear();
+  return cc;
+}
+app.use(async (req, res, next) => {
+  if (MOCK || !onGuestPort(req) || req.path === '/healthz' || req.path === '/version') return next();
+  const ip = publicIp(req.ip);
+  if (!ip || !remote.countries?.length) return next();
+  const cc = await countryOf(ip);
+  if (!cc || remote.countries.includes(cc)) return next();
+  res.status(403).type('text').send('Radiant is not available here.');
+});
 const cookie = (res, user) => res.cookie('radiant', users.issue(user), { httpOnly: true, sameSite: 'lax', secure: res.req.secure, maxAge: 1000 * 60 * 60 * 24 * 30 });
 
 app.get('/api/session', async (req, res) => {
   const u = await users.who(req);
   const guestDoor = onGuestPort(req);
-  res.json({ authed: !!u && (!guestDoor || u.role === 'guest'), role: u?.role || null, name: u?.name || null, libraries: u?.libraries || null, expires: u?.expires || null, downloads: u ? await canDownload(u) : false, configured: !!cfg.password || MOCK, guestDoor, setup: MOCK ? null : await setup.pending().catch(() => null) });
+  res.json({ authed: !!u && (!guestDoor || u.role === 'guest'), role: u?.role || null, name: u?.name || null, libraries: u?.libraries || null, expires: u?.expires || null, downloads: u ? await canDownload(u) : false, torbox: u ? await tbAllowed(u) : false, configured: !!cfg.password || MOCK, guestDoor, setup: MOCK ? null : await setup.pending().catch(() => null) });
 });
 const attempts = new Map();
 const tooMany = (req) => { const now = Date.now(); const a = (attempts.get(req.ip) || []).filter((t) => now - t < 10 * 60 * 1000); attempts.set(req.ip, a); return a.length >= 10; };
@@ -232,6 +257,13 @@ const guestFile = (req, rel) => {
   return (req.user.libraries || []).some((l) => (FOLDERS[l] || []).some((d) => f.startsWith(d + '/')));
 };
 // Saving a file to your own device: always for you, for a guest only if their share allows it
+// TorBox for a guest: their share must allow it (owner: whenever a key is set)
+const tbAllowed = async (u) => {
+  if (!u) return false;
+  if (u.role !== 'guest') return MOCK || !!(await tbx.key());
+  if (MOCK) return true;
+  return !!(await tbx.key()) && (await shares.torboxFor(u.share).catch(() => ({ on: false }))).on;
+};
 const canDownload = async (u) => (u?.role !== 'guest' ? !!u : MOCK ? true : shares.allowsDownloads(u.share).catch(() => false));
 
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).then((d) => res.json(d)).catch((e) => {
@@ -497,6 +529,7 @@ async function showInfo(tmdbId, anime) {
 }
 
 app.get('/api/releases', wrap(async (req) => {
+  if (req.user?.role === 'guest') { if (req.query.source !== 'torbox') throw new HttpError(403, 'Only the owner can search the indexers.'); await tbGuard(req); }
   const stream = String(req.query.stream || '');
   const placed = req.query.place === '1' && ['tv', 'anime'].includes(stream) && /^\d+$/.test(String(req.query.tmdbId || ''));
   // TorBox list: only releases TorBox already has cached (instant play, full-speed save), from a quick indexer search
@@ -1073,7 +1106,7 @@ const readLink = (t) => {
 // The browser tells us its own address; we only trust it for this same host name.
 const origin = (req, port) => {
   if (port) return `${req.protocol}://${req.hostname}:${port}`;
-  try { const o = new URL(String(req.body?.origin || '')); if (/^https?:$/.test(o.protocol) && o.hostname === req.hostname) return o.origin; } catch {}
+  try { const o = new URL(String(req.body?.origin || req.query?.origin || '')); if (/^https?:$/.test(o.protocol) && o.hostname === req.hostname) return o.origin; } catch {}
   const fp = req.get('x-forwarded-port');
   if (fp && !['80', '443'].includes(fp)) return `${req.protocol}://${req.hostname}:${fp}`;
   const host = req.get('host') || req.hostname;
@@ -1215,10 +1248,28 @@ const tbRead = (t) => {
   if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
   try { const d = JSON.parse(Buffer.from(body, 'base64url').toString()); return d.exp > Date.now() ? d : null; } catch { return null; }
 };
-app.get('/api/torbox', wrap(async () => (MOCK ? mock.torbox() : { ...(await tbx.status()), canSave: await tbx.writable() })));
+// Guests: who added which TorBox item (they may only open their own), and how many they added today
+const tbOwner = new Map(), TB_USE = path.join(env('DATA_DIR', '/data'), 'torbox-usage.json');
+let tbUse = null;
+const tbUseLoad = async () => (tbUse ??= await fs.readFile(TB_USE, 'utf8').then(JSON.parse).catch(() => ({})));
+async function tbGuard(req, { adding = false } = {}) {
+  if (req.user?.role !== 'guest') return;
+  if (!(await tbAllowed(req.user))) throw new HttpError(403, "TorBox isn't switched on for you. Ask the owner.");
+  if (!adding) return;
+  const { daily } = MOCK ? { daily: 10 } : await shares.torboxFor(req.user.share), u = await tbUseLoad(), day = new Date().toISOString().slice(0, 10);
+  const me = u[req.user.id]?.day === day ? u[req.user.id] : (u[req.user.id] = { day, n: 0 });
+  if (me.n >= daily) throw new HttpError(429, `You've used today's ${daily} TorBox picks. More tomorrow, or ask the owner.`);
+  me.n++; fs.writeFile(TB_USE, JSON.stringify(u)).catch(() => {});
+}
+const tbMine = (req, id) => { if (req.user?.role === 'guest' && tbOwner.get(String(id)) !== req.user.id) throw new HttpError(403, 'Not one of yours.'); };
+app.get('/api/torbox', wrap(async (req) => {
+  if (req.user?.role === 'guest') return { connected: await tbAllowed(req.user), canSave: false, guest: true };
+  return MOCK ? mock.torbox() : { ...(await tbx.status()), canSave: await tbx.writable() };
+}));
 app.post('/api/torbox/key', wrap(async (req) => (MOCK ? { connected: true, plan: 'Essential' } : tbx.setKey(req.body?.key))));
 app.delete('/api/torbox/key', wrap(async () => (MOCK ? { connected: false } : tbx.forget())));
 app.post('/api/torbox/cached', wrap(async (req) => {
+  await tbGuard(req);
   const hashes = (req.body?.hashes || []).slice(0, 300);
   if (MOCK) return { cached: hashes.filter((h, i) => i % 3 === 0) };
   if (!(await tbx.key())) return { cached: [] };
@@ -1226,16 +1277,22 @@ app.post('/api/torbox/cached', wrap(async (req) => {
 }));
 app.post('/api/torbox/add', wrap(async (req) => {
   const { downloadUrl, magnetUrl, title } = req.body || {};
-  if (MOCK) return { id: 1 };
+  await tbGuard(req, { adding: true });
+  if (MOCK) { tbOwner.set('1', req.user?.id); return { id: 1 }; }
+  // Guests only ever add from a magnet (cached releases); fetching a .torrent from an indexer stays the owner's
+  if (req.user?.role === 'guest' && !magnetUrl?.startsWith('magnet:')) throw new HttpError(400, 'This release has no magnet link.');
   const got = magnetUrl?.startsWith('magnet:') ? { magnet: magnetUrl } : await fetchRelease(downloadUrl || magnetUrl);
-  return tbx.add(got, title, { mine: true });
+  const made = await tbx.add(got, title, { mine: true });
+  tbOwner.set(String(made.id), req.user?.id);
+  return made;
 }));
-app.get('/api/torbox/item/:id', wrap(async (req) => (MOCK ? mock.torboxItem() : tbx.item(req.params.id))));
+app.get('/api/torbox/item/:id', wrap(async (req) => { await tbGuard(req); tbMine(req, req.params.id); return MOCK ? mock.torboxItem() : tbx.item(req.params.id); }));
 app.delete('/api/torbox/item/:id', wrap(async (req) => { if (!MOCK) await tbx.remove(req.params.id); return { ok: true }; }));
 // A link VLC (or the browser) can open. It points back at Radiant, which hands out the CDN link, so the key never leaves.
 app.post('/api/torbox/play', wrap(async (req) => {
   const { id, fileId, name } = req.body || {};
   if (id == null || fileId == null) throw new HttpError(400, 'Which file?');
+  await tbGuard(req); tbMine(req, id);
   return { url: `${origin(req)}/tb/${tbSign(id, fileId)}/${encodeURIComponent(String(name || 'video').slice(0, 120))}` };
 }));
 app.get('/tb/:token/:name', async (req, res) => {
@@ -1259,19 +1316,76 @@ app.post('/api/torbox/save', wrap(async (req) => {
   });
 }));
 // Audio and subtitle languages: for one file being played, or for the top of a list (filled in as they're read)
-app.get('/api/torbox/tracks/:id/:fileId', wrap(async (req) => (MOCK ? { file: 'Demo.Movie.mkv', audio: [{ lang: 'eng', ch: 6 }, { lang: 'hin', ch: 2 }], subs: [{ lang: 'eng' }, { lang: 'spa', forced: true }], read: true } : tbx.tracks(req.params.id, req.params.fileId))));
+app.get('/api/torbox/tracks/:id/:fileId', wrap(async (req) => (await tbGuard(req), tbMine(req, req.params.id), MOCK ? { file: 'Demo.Movie.mkv', audio: [{ lang: 'eng', ch: 6 }, { lang: 'hin', ch: 2 }], subs: [{ lang: 'eng' }, { lang: 'spa', forced: true }], read: true } : tbx.tracks(req.params.id, req.params.fileId))));
 app.post('/api/torbox/langs', wrap(async (req) => {
+  await tbGuard(req);
   const list = (req.body?.items || []).slice(0, 40);
   if (MOCK) return Object.fromEntries(list.slice(0, 5).map((x, i) => [x.hash, { audio: [{ lang: 'eng' }, ...(i % 2 ? [{ lang: 'hin' }] : [])], subs: [{ lang: 'eng' }], read: true }]));
   return tbx.langsFor(list, 5);
 }));
+// Saving a library film to a guest's device without using the home connection: if the release it came from is
+// cached on TorBox, hand out TorBox's copy of the very same file (matched by size) instead of sending it from this PC.
+const fastMemo = new Map();
+app.get('/api/download/fast', wrap(async (req) => {
+  const rel = String(req.query.file || ''), type = req.query.type === 'tv' ? 'tv' : 'movie', tmdbId = Number(req.query.id);
+  if (!MOCK && !guestFile(req, rel)) throw new HttpError(403, 'Guests can only save what was shared with them.');
+  if (!(await canDownload(req.user))) throw new HttpError(403, "Downloads aren't switched on for you. Ask the owner.");
+  if (MOCK || !(await tbAllowed(req.user)) || !tmdbId) return { url: null };
+  const memo = fastMemo.get(rel);
+  if (memo && Date.now() - memo.at < 6 * 3600e3) return { url: memo.id ? `${origin(req)}/tb/${tbSign(memo.id, memo.fileId)}/${encodeURIComponent(path.basename(rel))}` : null };
+  const size = (await fs.stat(path.join(path.resolve(process.env.MEDIA_DIR || '/media'), rel)).catch(() => null))?.size;
+  if (!size) return { url: null };
+  // The torrents this title was grabbed from (Radarr/Sonarr history), newest first
+  let hashes = [];
+  try {
+    if (type === 'movie') {
+      const [m] = await call('radarr', '/api/v3/movie', { query: { tmdbId } });
+      if (m) hashes = (await call('radarr', '/api/v3/history/movie', { query: { movieId: m.id, eventType: 'grabbed' } })).map((h) => h.downloadId);
+    } else {
+      const ser = (await call('sonarr', '/api/v3/series')).find((x) => x.tmdbId === tmdbId);
+      if (ser) hashes = (await call('sonarr', '/api/v3/history/series', { query: { seriesId: ser.id, eventType: 'grabbed' } })).map((h) => h.downloadId);
+    }
+  } catch { /* Radarr or Sonarr not answering: send it from the PC */ }
+  hashes = [...new Set(hashes.filter((h) => /^[a-f0-9]{40}$/i.test(h || '')).map((h) => h.toLowerCase()))].slice(0, 6);
+  const hot = hashes.length ? await tbx.cached(hashes).catch(() => []) : [];
+  for (const h of hot) {
+    await tbGuard(req, { adding: true });
+    const made = await tbx.add({ magnet: `magnet:?xt=urn:btih:${h}` }, path.basename(rel), { mine: true }).catch(() => null);
+    if (!made) continue;
+    let it = null;
+    for (let i = 0; i < 8; i++) { it = await tbx.item(made.id).catch(() => null); if (it?.ready) break; await new Promise((r) => setTimeout(r, 1500)); }
+    const f = it?.ready && it.files.find((x) => x.size === size);
+    if (f) { fastMemo.set(rel, { at: Date.now(), id: made.id, fileId: f.id }); return { url: `${origin(req)}/tb/${tbSign(made.id, f.id)}/${encodeURIComponent(path.basename(rel))}` }; }
+    tbx.remove(made.id);
+  }
+  fastMemo.set(rel, { at: Date.now(), id: null });
+  return { url: null };
+}));
 app.get('/api/torbox/jobs', wrap(async () => (MOCK ? [] : tbx.jobs())));
 
 // ---- Share library (Wizarr + guest logins) ----
-const shares = shareKit({ users, jellyfin: jelly });
+// ---- The public link for guests (Tailscale Funnel to the guest view), and which countries may open it ----
+const REMOTE_FILE = path.join(env('DATA_DIR', '/data'), 'remote.json');
+let remote = { publicUrl: null, countries: ['CA', 'IN'] };
+fs.readFile(REMOTE_FILE, 'utf8').then((t) => { remote = { ...remote, ...JSON.parse(t) }; }).catch(() => {});
+const suggestedPublic = () => (cfg.tailscale ? `https://${cfg.tailscale}:8443` : null);
+app.get('/api/remote', wrap(async () => ({ ...remote, suggested: suggestedPublic() })));
+app.post('/api/remote', wrap(async (req) => {
+  const b = req.body || {};
+  if ('publicUrl' in b) {
+    const u = String(b.publicUrl || '').trim().replace(/\/+$/, '');
+    if (u && !/^https:\/\/[a-z0-9.-]+(:\d{2,5})?$/i.test(u)) throw new HttpError(400, 'Use a link like https://name.example.ts.net:8443');
+    remote.publicUrl = u || null;
+  }
+  if (Array.isArray(b.countries)) remote.countries = [...new Set(b.countries.map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))].slice(0, 30);
+  await fs.mkdir(path.dirname(REMOTE_FILE), { recursive: true }); await fs.writeFile(REMOTE_FILE, JSON.stringify(remote));
+  return { ...remote, suggested: suggestedPublic() };
+}));
+const shares = shareKit({ users, jellyfin: jelly, guestBase: () => remote.publicUrl });
 app.get('/api/share/options', wrap(async () => (MOCK ? mock.shareOptions() : shares.options())));
 app.post('/api/share', wrap(async (req) => (MOCK ? mock.shareMade(req.body) : shares.create(req.body || {}, req))));
 app.get('/api/shares', wrap(async () => (MOCK ? mock.shares() : shares.list())));
+app.post('/api/shares/:id/torbox', wrap(async (req) => (MOCK ? { ok: true, torbox: req.body?.on !== false, tbDaily: Number(req.body?.daily) || 10 } : shares.setTorbox(req.params.id, req.body || {}))));
 app.post('/api/shares/:id/downloads', wrap(async (req) => {
   if (MOCK) return { ok: true, downloads: !!req.body?.on };
   const r = await shares.setDownloads(req.params.id, req.body?.on);

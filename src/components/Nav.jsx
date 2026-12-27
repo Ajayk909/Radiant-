@@ -66,27 +66,30 @@ function InstallButton({ tab = false }) {
   );
 }
 
-// What a guest sees: their library and a way out. Nothing else exists for them (the server refuses the rest too).
-function GuestNav() {
-  const { me, signOut } = useApp();
+// What a guest sees: the same catalogue (home, movies, shows, anime), their library and search. No downloads,
+// apps or settings exist for them (the server refuses those too).
+const GUEST_LINKS = [['', 'Home', House], ['s/movies', 'Movies', FilmSlate], ['s/tv', 'Shows', Television], ['s/anime', 'Anime', FlowerLotus], ['library', 'Library', Stack]];
+function GuestNav({ route }) {
+  const { me, signOut, find } = useApp();
+  const cur = route.view === 'home' ? '' : route.view === 'stream' ? `s/${route.id}` : route.view === 'library' ? 'library' : '';
+  const is = (k) => (cur === k ? { className: 'on', 'aria-current': 'page' } : {});
   return (
     <>
       <header className="bar guest-bar">
-        <a href="#/library" className="brand" aria-label="Radiant, library"><Logo size={38} /><b>Radiant</b></a>
-        <nav aria-label="Main" className="links"><a href="#/library" className="on" aria-current="page">Library</a></nav>
-        <div className="tools"><InstallButton /><span className="guest-who">{me?.name}</span><button className="btn tile small" onClick={signOut}><SignOut size={17} />Sign out</button></div>
+        <a href="#/" className="brand" aria-label="Radiant, home"><Logo size={38} /><b>Radiant</b></a>
+        <nav aria-label="Main" className="links">{GUEST_LINKS.map(([k, l]) => <a key={k} href={`#/${k}`} {...is(k)}>{l}</a>)}</nav>
+        <div className="tools"><button className="btn round quiet" onClick={() => find?.()} aria-label="Search"><MagnifyingGlass size={19} /></button><InstallButton /><span className="guest-who">{me?.name}</span><button className="btn tile small" onClick={signOut}><SignOut size={17} />Sign out</button></div>
       </header>
       <nav className="tabs glass guest-tabs" aria-label="Main">
-        <a href="#/library" className="on" aria-current="page"><Stack size={23} weight="fill" /><span>Library</span></a>
-        <InstallButton tab />
-        <button onClick={signOut}><SignOut size={23} /><span>Sign out</span></button>
+        {GUEST_LINKS.filter(([k]) => k !== 's/anime').map(([k, l, I]) => <a key={k} href={`#/${k}`} {...is(k)}><I size={23} weight={cur === k ? 'fill' : 'regular'} /><span>{l}</span></a>)}
+        <button onClick={() => find?.()}><MagnifyingGlass size={23} /><span>Search</span></button>
       </nav>
     </>
   );
 }
 
 export default function Nav({ route, guest = false }) {
-  if (guest) return <GuestNav />;
+  if (guest) return <GuestNav route={route} />;
   return <OwnerNav route={route} />;
 }
 function OwnerNav({ route }) {

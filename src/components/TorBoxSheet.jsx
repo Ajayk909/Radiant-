@@ -10,7 +10,7 @@ import Sheet from './Sheet.jsx';
 // straight from TorBox or save the files into your library at full speed, with no seeding.
 // mode: 'play' (Play button), 'save' (Download button: starts saving once ready), 'choose' (both)
 export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canSave, onClose, mode = 'choose' }) {
-  const { say } = useApp();
+  const { say, guest } = useApp();
   const [id, setId] = useState(null), [it, setIt] = useState(null), [err, setErr] = useState(null);
   const [pick, setPick] = useState(null), [job, setJob] = useState(null), [busy, setBusy] = useState(null);
   const started = useRef(false);
@@ -65,6 +65,16 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
     } catch (e) { say('err', e.message); }
     setBusy(null);
   };
+  // Straight from TorBox's servers to this device (nothing goes through the home connection)
+  const device = async (f) => {
+    setBusy(`dev${f.id}`);
+    try {
+      const url = await link(f);
+      Object.assign(document.createElement('a'), { href: url, download: f.name, rel: 'noopener' }).click();
+      say('ok', `Downloading ${f.name} (${fmtBytes(f.size)}) to this device.${phone ? ' It goes to your Downloads.' : ''}`);
+    } catch (e) { say('err', e.message); }
+    setBusy(null);
+  };
   const open = async (f) => { setBusy(`open${f.id}`); try { window.open(await link(f), '_blank', 'noopener'); } catch (e) { say('err', e.message); } setBusy(null); };
   const copy = async (f) => { try { say((await copyText(await link(f))) ? 'ok' : 'err', 'Link copied. It works for a few hours.'); } catch (e) { say('err', e.message); } };
   const save = async () => {
@@ -90,7 +100,7 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
   const files = it?.files || [], videos = files.filter((f) => f.video), many = videos.length > 1;
   const chosen = files.filter((f) => pick?.has(f.id)), chosenSize = chosen.reduce((a, f) => a + (f.size || 0), 0);
   return (
-    <Sheet title={mode === 'play' ? 'Play from TorBox' : mode === 'save' ? 'Save from TorBox' : 'TorBox'} onClose={onClose} wide className={`tb-sheet tb-${mode}`}>
+    <Sheet title={mode === 'play' ? 'Play from TorBox' : mode === 'save' ? 'Save from TorBox' : mode === 'device' ? 'Download from TorBox' : 'TorBox'} onClose={onClose} wide className={`tb-sheet tb-${mode}`}>
       <p className="tb-what" title={r.title}><Lightning size={16} weight="fill" />{r.title}</p>
       {err ? <div className="note">{err}</div> : !it ? (
         <p className="soft tb-wait"><span className="tb-dot" />{id == null ? 'Sending to TorBox' : 'Asking TorBox'}</p>
@@ -118,13 +128,14 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
                 <span className="tb-do">
                   <button className={`btn lit ${mode === 'play' ? '' : 'small'}`} disabled={!!busy} onClick={() => vlc(f)}><Play size={mode === 'play' ? 18 : 15} weight="fill" />{mode === 'play' ? 'Play in VLC' : 'VLC'}</button>
                   {!phone && <button className="btn tile small" disabled={!!busy} onClick={() => open(f)} title="Open in the browser (plays MP4 / H.264 files)"><ArrowSquareOut size={15} />Browser</button>}
+                  <button className={`btn ${mode === 'device' ? 'lit' : 'tile'} small`} disabled={!!busy} onClick={() => device(f)} title="Download to this device, straight from TorBox"><DownloadSimple size={15} weight="bold" />{mode === 'device' ? 'Download' : ''}</button>
                   <button className="btn tile small" onClick={() => copy(f)} aria-label="Copy the stream link"><Copy size={15} /></button>
                 </span>
               </li>
             ))}
             {!videos.length && <li className="soft">No video files in this one.</li>}
           </ul>
-          <div className="tb-save">
+          {!guest && <div className="tb-save">
             {job ? (
               <div className="tb-job">
                 <b>{job.state === 'done' ? <><Check size={16} weight="bold" /> Saved to your library</> : job.state === 'failed' ? 'Saving stopped' : job.state === 'importing' ? 'Sorting into your library' : 'Saving to your PC'}</b>
@@ -136,7 +147,7 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
                 <button className="btn lit" disabled={!canSave || !chosen.length || !!busy} onClick={save}><DownloadSimple size={17} weight="bold" />Save to library</button>
               </>
             )}
-          </div>
+          </div>}
         </>
       )}
     </Sheet>

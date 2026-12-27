@@ -118,7 +118,15 @@ export default function PlaySheet({ what, onClose }) {
               <label className="tick"><input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} /><span>Always use this on this device</span></label>
               {pc && <button className="btn quiet small" onClick={() => pc.reveal(file.file).catch((e) => say('err', e.message))}><FolderOpen size={17} />Show in folder</button>}
               {!pc && me?.downloads && (
-                <a className="btn quiet small" href={`/api/download?file=${encodeURIComponent(file.file)}`} download onClick={() => say('ok', `Saving ${file.label || what.title} (${fmtBytes(file.size)}) to this device.${phone ? ' It goes to your Downloads.' : ''}`)}>
+                <a className="btn quiet small" href={`/api/download?file=${encodeURIComponent(file.file)}`} download onClick={async (e) => {
+                  // TorBox first, when it has the very same file: straight from its servers, not through the owner's internet
+                  if (!me?.torbox || !what.id) { say('ok', `Saving ${file.label || what.title} (${fmtBytes(file.size)}) to this device.${phone ? ' It goes to your Downloads.' : ''}`); return; }
+                  e.preventDefault();
+                  say('ok', 'Getting the fastest copy…');
+                  const fast = await api(`/download/fast?origin=${encodeURIComponent(location.origin)}&file=${encodeURIComponent(file.file)}&type=${what.type === 'tv' ? 'tv' : 'movie'}&id=${what.id}`).catch(() => ({ url: null }));
+                  Object.assign(document.createElement('a'), { href: fast.url || `/api/download?file=${encodeURIComponent(file.file)}`, download: file.file.split('/').pop() }).click();
+                  say('ok', `Saving ${file.label || what.title} (${fmtBytes(file.size)})${fast.url ? ' from TorBox' : ''}.${phone ? ' It goes to your Downloads.' : ''}`);
+                }}>
                   <DownloadSimple size={17} />Save to this device
                 </a>
               )}

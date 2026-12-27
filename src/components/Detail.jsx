@@ -34,7 +34,7 @@ function Episodes({ item, files }) {
 }
 
 export default function Detail({ item }) {
-  const { close, play, remove } = useApp(), box = useDialog(close), relRef = useRef(null);
+  const { close, play, remove, guest, me: who } = useApp(), box = useDialog(close), relRef = useRef(null);
   // Smart search: the season and episode picker with sorted results (shows and anime). Off: the plain list, as before.
   const [smart, setSmart] = useState(() => { try { return localStorage.getItem('radiant.smart') !== 'off'; } catch { return true; } });
   const flipSmart = () => setSmart((v) => { try { localStorage.setItem('radiant.smart', v ? 'off' : 'on'); } catch { /* private mode */ } return !v; });
@@ -71,23 +71,23 @@ export default function Detail({ item }) {
           <div className="actions">
             {owned ? <span className="split"><button className="btn lit" onClick={() => play(me)}><Play size={18} weight="fill" />Play</button><button className="btn lit" onClick={() => play(me, { ask: true })} aria-label="Choose a player" title="Choose a player"><CaretDown size={16} weight="bold" /></button></span>
               : asked ? <span className="btn done"><Check size={18} weight="bold" />Requested</span> : null}
-            <button className={`btn ${rel === 'torbox' ? 'lit' : 'tile'} tb-search`} onClick={() => setRel('torbox')} aria-pressed={rel === 'torbox'} title="Only releases TorBox has cached: they play straight away"><Lightning size={18} weight="fill" />TorBox search</button>
-            <button className={`btn ${rel === 'indexers' ? 'lit' : 'tile'}`} onClick={() => setRel('indexers')} aria-pressed={rel === 'indexers'} title="Everything your indexers find (slower)"><ListMagnifyingGlass size={18} />Releases from indexers</button>
+            {(!guest || who?.torbox) && <button className={`btn ${rel === 'torbox' ? 'lit' : 'tile'} tb-search`} onClick={() => setRel('torbox')} aria-pressed={rel === 'torbox'} title="Only releases TorBox has cached: they play straight away"><Lightning size={18} weight="fill" />TorBox search</button>}
+            {!guest && <button className={`btn ${rel === 'indexers' ? 'lit' : 'tile'}`} onClick={() => setRel('indexers')} aria-pressed={rel === 'indexers'} title="Everything your indexers find (slower)"><ListMagnifyingGlass size={18} />Releases from indexers</button>}
             {item.type === 'tv' && <button className={`btn tile smart-switch ${smart ? 'on' : ''}`} role="switch" aria-checked={smart} onClick={flipSmart} title={smart ? 'On: pick a season or episode, results sorted into groups' : 'Off: every result in one list, as it comes from your indexers'}><i aria-hidden="true" />Smart search</button>}
             {d.trailer && <button className="btn tile" onClick={() => { setTape(!tape); box.current.scrollTo({ top: 0, behavior: 'smooth' }); }}><FilmReel size={18} />{tape ? 'Close trailer' : 'Trailer'}</button>}
-            {owned && <button className="btn tile bin" onClick={() => remove(me)}><Trash size={18} />Delete</button>}
+            {owned && !guest && <button className="btn tile bin" onClick={() => remove(me)}><Trash size={18} />Delete</button>}
           </div>
           <div className="title-cols">
             <div>
               <p className="facts">{d.rating ? <span className="star"><Star size={15} weight="fill" />{d.rating.toFixed(1)}</span> : null}{facts.map((f) => <span key={f}>{f}</span>)}</p>
               <p className="overview">{d.overview}</p>
-              {owned && <Subs type={item.type} id={item.id} />}
+              {owned && !guest && <Subs type={item.type} id={item.id} />}
               {one && <p className="soft">On this PC: {[one.quality, one.codec, one.audio, fmtBytes(one.size)].filter(Boolean).join(', ')}</p>}
             </div>
             {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
           </div>
           {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
-          {rel && <section className="block" ref={relRef}><h2>{rel === 'torbox' ? 'On TorBox' : 'From your indexers'}</h2><Releases key={rel} source={rel} onIndexers={() => setRel('indexers')} query={relQuery} stream={relStream} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
+          {rel && <section className="block" ref={relRef}><h2>{rel === 'torbox' ? 'On TorBox' : 'From your indexers'}</h2><Releases key={rel} source={rel} onIndexers={guest ? undefined : () => setRel('indexers')} query={relQuery} stream={relStream} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
           {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>

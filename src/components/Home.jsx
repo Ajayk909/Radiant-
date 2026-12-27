@@ -168,11 +168,12 @@ function Arriving({ t, mine }) {
   );
 }
 
-export default function Home() {
+export default function Home({ guest = false }) {
   const { hidden, look = 'plum', list = [] } = usePrefs();
   const trend = useData('/trending', { maxAge: 5 * 60 * 1000 }), lib = useData('/library/movies'), tv = useData('/library/tv');
-  const dl = useData('/downloads', { every: 6000 }), music = useData('/audio/music', { maxAge: 60000 });
-  const seen = useData(!hidden.includes('watched') || !hidden.includes('most') ? '/watched' : null, { maxAge: 5 * 60 * 1000 });
+  // Guests: no downloads list, no watch stats, no music page (those are the owner's)
+  const dl = useData(guest ? null : '/downloads', { every: 6000 }), music = useData(guest ? null : '/audio/music', { maxAge: 60000 });
+  const seen = useData(!guest && (!hidden.includes('watched') || !hidden.includes('most')) ? '/watched' : null, { maxAge: 5 * 60 * 1000 });
   const top = useMemo(() => (trend.data || []).slice(0, 6), [trend.data]);
   const mine = useMemo(() => [...(lib.data || []), ...(tv.data || [])], [lib.data, tv.data]);
   const ready = useMemo(() => mine.filter((x) => x.have).sort((a, b) => new Date(b.added) - new Date(a.added)), [mine]);
@@ -185,8 +186,8 @@ export default function Home() {
         : look === 'plum' ? <div className="plum-top"><Billboard items={top} /><PlumAside coming={coming} mine={mine} seen={seen.data} ready={ready} /></div>
         : <Billboard items={top} />}
       <nav className="streams" aria-label="Browse">
-        {PRIMARY.map((s) => { const I = STREAM_ICON[s.id]; return <a key={s.id} href={`#/s/${s.id}`} className={`big st-${s.id}`}><I size={30} weight="duotone" /><span><b>{s.name}</b><small>{s.tagline}</small></span></a>; })}
-        {SECONDARY.map((s) => { const I = STREAM_ICON[s.id]; return <a key={s.id} href={`#/s/${s.id}`}><I size={20} weight="duotone" /><span>{s.name}</span></a>; })}
+        {PRIMARY.filter((s) => !guest || s.kind === 'video').map((s) => { const I = STREAM_ICON[s.id]; return <a key={s.id} href={`#/s/${s.id}`} className={`big st-${s.id}`}><I size={30} weight="duotone" /><span><b>{s.name}</b><small>{s.tagline}</small></span></a>; })}
+        {SECONDARY.filter((s) => !guest || s.kind === 'video').map((s) => { const I = STREAM_ICON[s.id]; return <a key={s.id} href={`#/s/${s.id}`}><I size={20} weight="duotone" /><span>{s.name}</span></a>; })}
       </nav>
       <ContinueShelf />
       {on('ready') && ready.length > 0 && <Shelf title={NAME.ready} href="#/library">{ready.slice(0, 20).map((x) => <Card key={`${x.type}${x.id}`} item={x} shape="wide" owned />)}</Shelf>}

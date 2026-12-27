@@ -23,6 +23,13 @@ export const GUEST_ROUTES = [
   // Their own profile (continue watching, history) and asking the owner for a title
   ['GET', /^\/api\/progress$/], ['POST', /^\/api\/progress$/], ['GET', /^\/api\/profile$/], ['POST', /^\/api\/profile\/forget$/],
   ['GET', /^\/api\/asks$/], ['GET', /^\/api\/asks\/search$/], ['POST', /^\/api\/asks$/], ['DELETE', /^\/api\/asks\/[a-f0-9]{10}$/],
+  // The whole catalogue, the same one the owner browses (looking only: nothing here downloads or changes anything)
+  ['GET', /^\/api\/trending$/], ['GET', /^\/api\/discover\/(movies|tv|anime)$/], ['GET', /^\/api\/search$/], ['GET', /^\/api\/suggest$/],
+  ['GET', /^\/api\/details\/(movie|tv)\/\d+$/], ['GET', /^\/api\/similar\/(movie|tv)\/\d+$/], ['GET', /^\/api\/recs\/(music|audiobooks|books|games)(\/[a-z]{2,20})?$/],
+  // TorBox, when the owner allows it for their share: cached releases only, streamed or saved to their own device.
+  // Indexer results, qBittorrent and saving to the owner's PC stay owner-only (the handlers check source=torbox).
+  ['GET', /^\/api\/torbox$/], ['GET', /^\/api\/releases$/], ['POST', /^\/api\/torbox\/(cached|add|play|langs)$/],
+  ['GET', /^\/api\/torbox\/item\/\d+$/], ['GET', /^\/api\/torbox\/tracks\/\d+\/\d+$/], ['GET', /^\/api\/download\/fast$/],
 ];
 export const guestMay = (method, p) => GUEST_ROUTES.some(([m, re]) => (m === method || (m === 'GET' && method === 'HEAD')) && re.test(p));
 
