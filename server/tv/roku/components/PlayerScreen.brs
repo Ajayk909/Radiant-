@@ -14,6 +14,9 @@ sub init()
     m.waitText = m.top.findNode("waitText")
     m.waitText.font = Font("Medium", 30)
     m.waitText.color = k.ink2
+    m.buffering = m.top.findNode("buffering")
+    m.buffering.font = Font("SemiBold", 34)
+    m.buffering.color = k.ink
     m.hint = m.top.findNode("hint")
     m.hintText = m.top.findNode("hintText")
     m.hintText.font = Font("SemiBold", 26)
@@ -25,7 +28,43 @@ sub init()
     mh = m.top.findNode("menuHint")
     mh.font = Font("Regular", 24)
     mh.color = k.ink3
-    mh.text = "Left and right to move between lists  ·  OK to choose  ·  Back to close"
+    mh.text = "Left and right: other lists  ·  OK: choose  ·  Back: close"
+
+    ' The controls
+    m.osd = m.top.findNode("osd")
+    m.osdTitle = m.top.findNode("osdTitle")
+    m.osdTitle.font = Font("ExtraBold", 56)
+    m.osdTitle.color = k.ink
+    m.osdSub = m.top.findNode("osdSub")
+    m.osdSub.font = Font("Medium", 30)
+    m.osdSub.color = k.ink2
+    m.clock = m.top.findNode("clock")
+    m.clock.font = Font("SemiBold", 30)
+    m.clock.color = k.ink2
+    m.fill = m.top.findNode("fill")
+    m.knob = m.top.findNode("knob")
+    m.scrubLbl = m.top.findNode("scrub")
+    m.scrubLbl.font = Font("Bold", 30)
+    m.scrubLbl.color = k.ink
+    m.tNow = m.top.findNode("tNow")
+    m.tNow.font = Font("SemiBold", 26)
+    m.tNow.color = k.ink
+    m.tLeft = m.top.findNode("tLeft")
+    m.tLeft.font = Font("SemiBold", 26)
+    m.tLeft.color = k.ink2
+    m.btnBox = m.top.findNode("btns")
+    m.btns = []
+    m.btnAt = 0
+    m.zone = "bar"
+    m.idle = m.top.findNode("idle")
+    m.idle.observeField("fire", "onIdle")
+    m.seekWait = m.top.findNode("seekWait")
+    m.seekWait.observeField("fire", "doSeek")
+    m.scrubbing = false
+    m.lastScrub = 0
+    m.scrubRun = 0
+    m.clockTimer = CreateObject("roTimespan")
+
     m.tick = m.top.findNode("tick")
     m.tick.observeField("fire", "saveProgress")
     m.retry = m.top.findNode("retry")
@@ -42,15 +81,7 @@ sub init()
 end sub
 
 sub onFocusChange()
-    if m.top.hasFocus() then
-        if m.menu.visible then
-            focusCol()
-        else if m.pillBox.visible then
-            m.pillBox.setFocus(true)
-        else
-            m.video.setFocus(true)
-        end if
-    end if
+    if m.top.hasFocus() and m.menu.visible then focusCol()
 end sub
 
 ' ---- Starting ----
@@ -64,7 +95,7 @@ sub onData()
     m.sub = invalid
     if d.url <> invalid then
         m.kind = "torbox"
-        start(d.url, AnyStr(d.format), 0, invalid)
+        startPlay(d.url, AnyStr(d.format), 0, invalid)
     else
         m.kind = "library"
         if Num(d.resume) < 0 then
@@ -94,7 +125,7 @@ sub begin()
     if m.quality = "orig" and canDirect(AnyStr(m.d.file)) then
         m.mode = "direct"
         url = m.global.server + "/api/stream?file=" + UrlEsc(m.d.file)
-        start(url, formatOf(AnyStr(m.d.file)), m.resume, ["Authorization: Bearer " + m.global.token])
+        startPlay(url, formatOf(AnyStr(m.d.file)), m.resume, ["Authorization: Bearer " + m.global.token])
     else
         m.mode = "hls"
         askWatch()
@@ -135,7 +166,7 @@ sub onWatch(ev as object)
         if r.data.skip <> invalid then m.skip = r.data.skip
         m.audio = r.data.audioOn
         m.sub = r.data.subOn
-        start(m.global.server + r.data.hls, "hls", m.resume, invalid)
+        startPlay(m.global.server + r.data.hls, "hls", m.resume, invalid)
     else if Ok(r) and IsTrue(r.data.pending) and m.tries < 8 then
         m.tries = m.tries + 1
         m.waitText.text = "Almost ready. Radiant is adding this file to Jellyfin…"
@@ -148,7 +179,7 @@ sub onWatch(ev as object)
     end if
 end sub
 
-sub start(url as string, fmt as string, from as float, headers as dynamic)
+sub startPlay(url as string, fmt as string, from as float, headers as dynamic)
     c = CreateObject("roSGNode", "ContentNode")
     c.url = url
     c.title = AnyStr(m.d.title)
@@ -158,18 +189,27 @@ sub start(url as string, fmt as string, from as float, headers as dynamic)
     if headers <> invalid then c.httpHeaders = headers
     m.video.content = c
     m.video.control = "play"
-    if not m.menu.visible then m.video.setFocus(true)
+    if not m.menu.visible then m.top.setFocus(true)
 end sub
+
 
 sub onState()
     s = m.video.state
+    m.buffering.visible = (s = "buffering" and not m.waitBox.visible)
     if s = "playing" then
         m.waitBox.visible = false
         if m.d.file <> invalid then m.tick.control = "start"
         if not m.hinted then
             m.hinted = true
-            showHint("Press ★ or Down for audio and subtitles")
+            showOsd()
         end if
+        if m.osd.visible then
+            buildButtons()
+            kickIdle()
+        end if
+    else if s = "paused" then
+        if m.osd.visible then buildButtons()
+        m.idle.control = "stop"
     else if s = "finished" then
         saveProgress()
         m.tick.control = "stop"
@@ -188,15 +228,196 @@ sub onState()
         m.waitBox.visible = true
         msg = "This video won't play on the TV."
         if m.video.errorMsg <> invalid and m.video.errorMsg <> "" then msg = msg + " (" + m.video.errorMsg + ")"
-        if m.kind = "torbox" then msg = msg + " Try a 1080p copy that isn't XviD."
+        if m.kind = "torbox" then msg = msg + " Try another 1080p copy."
         m.waitText.text = msg
         Say(msg)
     end if
 end sub
 
+' ---- The controls ----
+function pad2(n as integer) as string
+    if n < 10 then return "0" + n.toStr()
+    return n.toStr()
+end function
+
+function hms(sec as dynamic) as string
+    s = Int(Num(sec))
+    if s < 0 then s = 0
+    h = Int(s / 3600)
+    mm = Int((s mod 3600) / 60)
+    ss = s mod 60
+    if h > 0 then return h.toStr() + ":" + pad2(mm) + ":" + pad2(ss)
+    return mm.toStr() + ":" + pad2(ss)
+end function
+
+sub showOsd()
+    m.osdTitle.text = UCase(AnyStr(m.d.title))
+    sub1 = ""
+    if AnyStr(m.d.label) <> AnyStr(m.d.title) then sub1 = AnyStr(m.d.label)
+    m.osdSub.text = sub1
+    dt = CreateObject("roDateTime")
+    dt.toLocalTime()
+    hh = dt.getHours()
+    ap = "a.m."
+    if hh >= 12 then ap = "p.m."
+    if hh = 0 then hh = 12
+    if hh > 12 then hh = hh - 12
+    mi = dt.getMinutes()
+    mis = mi.toStr()
+    if mi < 10 then mis = "0" + mis
+    m.clock.text = hh.toStr() + ":" + mis + " " + ap
+    buildButtons()
+    drawBar(m.video.position)
+    if not m.osd.visible then
+        m.osd.visible = true
+        m.top.findNode("osdIn").control = "start"
+    end if
+    if m.pillBox.visible then m.pillBox.visible = false
+    focusZone(m.zone)
+    kickIdle()
+end sub
+
+sub hideOsd()
+    m.osd.visible = false
+    m.osd.opacity = 0
+    m.zone = "bar"
+    m.idle.control = "stop"
+    if m.pillKind <> "" then m.pillBox.visible = true
+end sub
+
+sub kickIdle()
+    m.idle.control = "stop"
+    if m.video.state = "playing" then m.idle.control = "start"
+end sub
+
+sub onIdle()
+    if m.video.state = "playing" and not m.menu.visible then hideOsd()
+end sub
+
+sub buildButtons()
+    keep = ""
+    if m.btns.count() > 0 and m.btnAt < m.btns.count() then keep = m.btns[m.btnAt].id
+    while m.btnBox.getChildCount() > 0
+        m.btnBox.removeChildIndex(0)
+    end while
+    m.btns = []
+    pp = "Pause"
+    if m.video.state = "paused" then pp = "Play"
+    m.btns.push(NewButton(pp, "pp"))
+    m.btns.push(NewButton("Audio", "audio"))
+    m.btns.push(NewButton("Subtitles", "subs"))
+    if m.kind = "library" then m.btns.push(NewButton("Quality", "quality"))
+    if m.pillKind = "intro" then m.btns.push(NewButton("Skip intro", "intro"))
+    if hasNext() then m.btns.push(NewButton("Next episode", "next"))
+    x = 0
+    m.btnAt = 0
+    for i = 0 to m.btns.count() - 1
+        b = m.btns[i]
+        b.translation = [x, 0]
+        x = x + b.w + 20
+        m.btnBox.appendChild(b)
+        if b.id = keep then m.btnAt = i
+    end for
+    focusZone(m.zone)
+end sub
+
+sub focusZone(z as string)
+    m.zone = z
+    for i = 0 to m.btns.count() - 1
+        ButtonFocus(m.btns[i], z = "btns" and i = m.btnAt)
+    end for
+    if z = "bar" then
+        m.knob.width = 30
+        m.knob.height = 30
+    else
+        m.knob.width = 18
+        m.knob.height = 18
+    end if
+    drawBar(m.video.position)
+    if not m.menu.visible then m.top.setFocus(true)
+end sub
+
+sub drawBar(pos as float)
+    dur = m.video.duration
+    at = pos
+    if m.scrubbing then at = m.scrubTo
+    f = 0.0
+    if dur > 0 then f = at / dur
+    if f > 1 then f = 1
+    if f < 0 then f = 0
+    w = 1728 * f
+    m.fill.width = w
+    kw = m.knob.width
+    m.knob.translation = [96 + w - kw / 2, 884 - kw / 2]
+    m.tNow.text = hms(at)
+    if dur > 0 then m.tLeft.text = "-" + hms(dur - at) else m.tLeft.text = ""
+    if m.scrubbing then
+        m.scrubLbl.text = hms(at)
+        m.scrubLbl.translation = [96 + w - 100, 816]
+        m.scrubLbl.visible = true
+    else
+        m.scrubLbl.visible = false
+    end if
+end sub
+
+' Left/Right jump 10 seconds; held or repeated presses jump further. The video moves when you stop pressing.
+sub scrubBy(sec as float)
+    now = m.clockTimer.totalMilliseconds()
+    if now - m.lastScrub < 700 then m.scrubRun = m.scrubRun + 1 else m.scrubRun = 0
+    m.lastScrub = now
+    stepMul = [1, 1, 2, 3, 6, 6, 12]
+    i = m.scrubRun
+    if i > 6 then i = 6
+    if not m.scrubbing then
+        m.scrubbing = true
+        m.scrubTo = m.video.position
+    end if
+    m.scrubTo = m.scrubTo + sec * stepMul[i]
+    if m.scrubTo < 0 then m.scrubTo = 0
+    if m.video.duration > 0 and m.scrubTo > m.video.duration - 5 then m.scrubTo = m.video.duration - 5
+    drawBar(m.scrubTo)
+    m.seekWait.control = "stop"
+    m.seekWait.control = "start"
+end sub
+
+sub doSeek()
+    if not m.scrubbing then return
+    m.video.seek = m.scrubTo
+    m.scrubbing = false
+    drawBar(m.scrubTo)
+    kickIdle()
+end sub
+
+sub togglePause()
+    if m.video.state = "paused" then
+        m.video.control = "resume"
+    else
+        m.video.control = "pause"
+    end if
+end sub
+
+sub act(id as string)
+    if id = "pp" then
+        togglePause()
+    else if id = "audio" or id = "subs" or id = "quality" then
+        openMenu(id)
+    else if id = "intro" then
+        skipIntro()
+    else if id = "next" then
+        playNext()
+    end if
+end sub
+
+sub skipIntro()
+    if m.skip <> invalid and m.skip.intro <> invalid then m.video.seek = Num(m.skip.intro[1])
+    m.dismissed["intro"] = true
+    hidePill()
+end sub
+
 ' ---- Skip intro, next episode ----
 sub onPosition()
     p = m.video.position
+    if m.osd.visible and not m.scrubbing then drawBar(p)
     if m.skip <> invalid and m.skip.intro <> invalid and m.skip.intro.count() = 2 then
         a = Num(m.skip.intro[0])
         b = Num(m.skip.intro[1])
@@ -220,19 +441,19 @@ sub showPill(kind as string, text as string)
     while m.pillBox.getChildCount() > 0
         m.pillBox.removeChildIndex(0)
     end while
-    b = NewButton(text, kind)
+    b = NewButton(text + "  ·  OK", kind)
     ButtonFocus(b, true)
     m.pillBox.appendChild(b)
     m.pillBox.translation = [1824 - b.w, 880]
-    m.pillBox.visible = true
     m.pillKind = kind
-    if not m.menu.visible then m.pillBox.setFocus(true)
+    m.pillBox.visible = not m.osd.visible
+    if m.osd.visible then buildButtons()
 end sub
 
 sub hidePill()
     m.pillBox.visible = false
     m.pillKind = ""
-    if not m.menu.visible then m.video.setFocus(true)
+    if m.osd.visible then buildButtons()
 end sub
 
 sub showHint(text as string)
@@ -319,7 +540,7 @@ sub onTracks()
     end for
 end sub
 
-sub openMenu()
+sub openMenu(want as string)
     while m.cols.getChildCount() > 0
         m.cols.removeChildIndex(0)
     end while
@@ -371,7 +592,11 @@ sub openMenu()
         return
     end if
     m.colAt = 0
+    for i = 0 to m.menuLists.count() - 1
+        if m.menuLists[i].kind = want then m.colAt = i
+    end for
     m.menu.visible = true
+    m.idle.control = "stop"
     focusCol()
 end sub
 
@@ -381,7 +606,9 @@ end sub
 
 sub closeMenu()
     m.menu.visible = false
-    m.video.setFocus(true)
+    m.top.setFocus(true)
+    focusZone(m.zone)
+    kickIdle()
 end sub
 
 sub onMenuPick(ev as object)
@@ -454,7 +681,8 @@ sub playNext()
     nd.index = i
     nd.resume = 0
     m.d = nd
-    hidePill()
+    m.pillKind = ""
+    m.pillBox.visible = false
     m.dismissed = {}
     m.skip = invalid
     m.autoSubsDone = false
@@ -472,45 +700,76 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.menu.visible then
         if key = "back" or key = "options" then
             closeMenu()
-            return true
         else if key = "left" and m.colAt > 0 then
             m.colAt = m.colAt - 1
             focusCol()
-            return true
         else if key = "right" and m.colAt < m.menuLists.count() - 1 then
             m.colAt = m.colAt + 1
             focusCol()
-            return true
         end if
-        return true
-    end if
-    if m.pillBox.visible and m.pillBox.isInFocusChain() then
-        if key = "OK" then
-            if m.pillKind = "intro" then
-                m.video.seek = Num(m.skip.intro[1])
-            else if m.pillKind = "next" then
-                playNext()
-                return true
-            end if
-            m.dismissed[m.pillKind] = true
-            hidePill()
-            return true
-        else if key = "back" or key = "up" or key = "down" or key = "left" or key = "right" then
-            m.dismissed[m.pillKind] = true
-            hidePill()
-            if key <> "back" then return true
-        end if
-    end if
-    if key = "options" or key = "down" then
-        openMenu()
         return true
     end if
     if key = "back" then
+        if m.osd.visible then
+            hideOsd()
+            return true
+        end if
         saveProgress()
         m.tick.control = "stop"
         m.retry.control = "stop"
         m.video.control = "stop"
         return false
     end if
-    return false
+    if key = "play" then
+        togglePause()
+        showOsd()
+        return true
+    else if key = "rewind" or key = "fastforward" then
+        if not m.osd.visible then showOsd()
+        focusZone("bar")
+        if key = "rewind" then scrubBy(-30) else scrubBy(30)
+        kickIdle()
+        return true
+    else if key = "replay" then
+        if not m.osd.visible then showOsd()
+        scrubBy(-10)
+        return true
+    end if
+    if not m.osd.visible then
+        if key = "OK" and m.pillBox.visible then
+            if m.pillKind = "intro" then skipIntro() else playNext()
+            return true
+        end if
+        m.zone = "bar"
+        if key = "down" or key = "options" then m.zone = "btns"
+        showOsd()
+        if key = "left" then scrubBy(-10)
+        if key = "right" then scrubBy(10)
+        return true
+    end if
+    kickIdle()
+    if m.zone = "bar" then
+        if key = "left" then
+            scrubBy(-10)
+        else if key = "right" then
+            scrubBy(10)
+        else if key = "down" or key = "options" then
+            focusZone("btns")
+        else if key = "OK" then
+            togglePause()
+        end if
+    else
+        if key = "left" and m.btnAt > 0 then
+            m.btnAt = m.btnAt - 1
+            focusZone("btns")
+        else if key = "right" and m.btnAt < m.btns.count() - 1 then
+            m.btnAt = m.btnAt + 1
+            focusZone("btns")
+        else if key = "up" then
+            focusZone("bar")
+        else if key = "OK" then
+            act(m.btns[m.btnAt].id)
+        end if
+    end if
+    return true
 end function

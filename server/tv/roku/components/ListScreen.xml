@@ -13,9 +13,10 @@
     <Label id="posterName" width="330" wrap="true" maxLines="2" translation="[96, 722]" />
     <Label id="kicker" translation="[500, 104]" />
     <Label id="heading" width="1324" translation="[500, 140]" />
-    <Label id="status" width="1324" translation="[500, 228]" />
-    <MarkupList id="list" translation="[500, 290]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
-      numRows="6" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <Group id="filters" translation="[500, 232]" visible="false" />
+    <Label id="status" width="1324" translation="[500, 250]" />
+    <MarkupList id="list" translation="[500, 340]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
+      numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
     <Timer id="again" duration="2.5" />
     <Timer id="check" duration="1.5" />
   </children>
