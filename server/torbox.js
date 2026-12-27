@@ -80,23 +80,28 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
     if (!r.ok || d.success === false) throw Object.assign(new Error(d.detail || d.error || d.message || `TorBox search answered ${r.status}`), { status: 502 });
     return d.data || {};
   }
+  // TorBox's search finds the torrents (by IMDb/TMDB ID and by name); TorBox's cache check then says which are instant.
+  // The search's own "cached" flag misses new releases, so it isn't relied on.
   async function search({ imdb, tmdb, kind, query, season, episode }) {
     if (!(await key())) throw Object.assign(new Error('TorBox is not set up. Add your API key in Settings → TorBox.'), { status: 409 });
     const q = { check_cache: 'true', metadata: 'false', season, episode };
-    let list = [];
-    for (const id of [imdb && `imdb:${imdb}`, tmdb && `${kind === 'tv' ? 'tmdb_tv' : 'tmdb'}:${tmdb}`, tmdb && `tmdb:${tmdb}`].filter(Boolean)) {
-      list = (await sget(`/torrents/${id}`, q).catch((e) => { log('torbox search:', e.message); return null; }))?.torrents || [];
-      if (list.length) break;
-    }
-    if (!list.length && query) list = (await sget(`/torrents/search/${encodeURIComponent(query)}`, q).catch(() => null))?.torrents || [];
-    const seen = new Set();
-    return list.filter((t) => t.cached === true || t.cached === 'true').map((t) => {
+    const ids = [imdb && `imdb:${imdb}`, tmdb && `tmdb:${tmdb}`].filter(Boolean);
+    const asks = ids.map((id) => sget(`/torrents/${id}`, q));
+    if (query) asks.push(sget(`/torrents/search/${encodeURIComponent(query)}`, q));
+    const got = await Promise.allSettled(asks);
+    for (const g of got) if (g.status === 'rejected') log('torbox search:', g.reason?.message);
+    if (got.length && got.every((g) => g.status === 'rejected')) throw Object.assign(new Error(got[0].reason?.message || 'TorBox search did not answer.'), { status: 502 });
+    const byHash = new Map();
+    for (const g of got) for (const t of (g.status === 'fulfilled' && g.value?.torrents) || []) {
       const hash = String(t.hash || '').toLowerCase();
-      return {
-        guid: `tb:${hash}`, title: t.raw_title || t.title, size: Number(t.size) || 0, seeders: t.last_known_seeders ?? null, leechers: t.last_known_peers ?? null,
-        indexer: 'TorBox', age: null, protocol: 'torrent', hash, magnetUrl: t.magnet || (hash ? `magnet:?xt=urn:btih:${hash}` : null), downloadUrl: null, cached: true,
-      };
-    }).filter((r) => r.hash && r.title && !seen.has(r.hash) && seen.add(r.hash));
+      if (/^[a-f0-9]{40}$/.test(hash) && !byHash.has(hash)) byHash.set(hash, t);
+    }
+    const flagged = [...byHash].filter(([, t]) => t.cached === true || t.cached === 'true').map(([h]) => h);
+    const sure = new Set([...flagged, ...(await cached([...byHash.keys()]).catch(() => []))]);
+    return [...byHash].filter(([h]) => sure.has(h)).map(([hash, t]) => ({
+      guid: `tb:${hash}`, title: t.raw_title || t.title, size: Number(t.size) || 0, seeders: t.last_known_seeders ?? null, leechers: t.last_known_peers ?? null,
+      indexer: 'TorBox', age: null, protocol: 'torrent', hash, magnetUrl: t.magnet || `magnet:?xt=urn:btih:${hash}`, downloadUrl: null, cached: true,
+    })).filter((r) => r.title);
   }
 
   // ---- Sending a release to TorBox ----

@@ -105,6 +105,7 @@ async function call(svc, p, { method = 'GET', body, query, timeout } = {}) {
   if (!s.key) throw new HttpError(503, `${svc} isn't connected to Radiant yet (no API key).`);
   const u = new URL(s.url + p);
   if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') u.searchParams.set(k, v);
+  u.search = u.search.replace(/\+/g, '%20'); // spaces as %20: Seerr refuses '+' in a search
   const r = await fetch(u, {
     method,
     headers: { 'X-Api-Key': s.key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
