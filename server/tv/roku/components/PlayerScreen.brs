@@ -337,9 +337,9 @@ sub focusZone(z as string)
     if not m.menu.visible then m.top.setFocus(true)
 end sub
 
-sub drawBar(pos as float)
+sub drawBar(atPos as float)
     dur = m.video.duration
-    at = pos
+    at = atPos
     if m.scrubbing then at = m.scrubTo
     f = 0.0
     if dur > 0 then f = at / dur
