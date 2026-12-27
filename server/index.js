@@ -1323,6 +1323,8 @@ app.get('/api/setup/progress', (req, res) => {
 });
 
 app.get('/healthz', (req, res) => res.send('ok'));
+// Which version is running, so open apps can reload themselves after an update (no sign-in needed: it's only a number)
+app.get('/version', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ version: updater.VERSION }); });
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 // Static app

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/mona-sans/wdth.css';
 import './lib/prefs.js';
 import './lib/install.js';
+import './lib/fresh.js';
 import './styles/base.css';
 import './styles/browse.css';
 import './styles/manage.css';
