@@ -237,3 +237,4 @@ select option:checked { background-color: #3a2f6b; }
 .tb-tracks svg { opacity: .75; flex: none; }
 .tb-tracks b { font-weight: 600; padding: 2px 8px; border-radius: 99px; background: rgb(255 255 255 / .07); }
 .tb-tracks b small { opacity: .6; font-weight: 500; }
+.tb-more { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }

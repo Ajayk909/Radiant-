@@ -466,11 +466,12 @@ function tbRun(key, qs, stream) {
   })().catch(() => { run.done = true; });
   return run;
 }
-// Wait only as long as it's worth it: plenty found quickly, a few found a little later, or 7 s at most
+// Wait only as long as it's worth it: plenty found quickly, or a few a little later
 async function tbWait(run) {
   for (;;) {
     const t = Date.now() - run.at, n = run.hot.size;
-    if (run.done || t > 7000 || (n >= 8 && t > 1500) || (n >= 3 && t > 3500) || (n >= 1 && t > 5000)) return;
+    // Never give up with nothing while indexers are still answering (some take 10+ s); the app asks again for the rest
+    if (run.done || t > 25000 || (n >= 8 && t > 1500) || (n >= 3 && t > 3500) || (n >= 1 && t > 5000)) return;
     await new Promise((r) => setTimeout(r, 150));
   }
 }
@@ -501,7 +502,7 @@ app.get('/api/releases', wrap(async (req) => {
   // TorBox list: only releases TorBox already has cached (instant play, full-speed save), from a quick indexer search
   if (req.query.source === 'torbox') {
     const tmdbId = /^\d+$/.test(String(req.query.tmdbId || '')) ? Number(req.query.tmdbId) : null;
-    let xs;
+    let xs, more = false;
     if (MOCK) xs = mock.releases(req.query.q, stream, placed && req.query).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, cached: true, hash: crypto.createHash('sha1').update(r.guid || r.title).digest('hex') }));
     else {
       if (!(await tbx.key())) throw new HttpError(409, 'TorBox is not set up. Add your API key in Settings → TorBox.');
@@ -513,12 +514,13 @@ app.get('/api/releases', wrap(async (req) => {
       const run = tbRun(`${stream}:${qs.join('|')}`, qs, stream);
       if (req.query.warm === '1') return { warming: true };
       await tbWait(run);
+      more = !run.done;
       xs = [...run.found.values()].filter((r) => run.hot.has(r.hash)).map((r) => ({ ...r, cached: true }));
-      if (placed) return withPlaces(xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) })), info, req.query, stream);
+      if (placed) return { ...(await withPlaces(xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) })), info, req.query, stream)), more };
     }
     if (stream === 'anime' || stream === 'tv') xs = xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
-    if (!placed) return best.rank(xs.sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 100), stream);
-    return withPlaces(xs, mock.showInfo(), req.query, stream);
+    if (!placed) return { items: await best.rank(xs.sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 100), stream), more };
+    return { ...(await withPlaces(xs, mock.showInfo(), req.query, stream)), more };
   }
   if (MOCK) {
     const xs = mock.releases(req.query.q, stream, placed && req.query).map((r) => ({ ...r, hash: r.hash || crypto.createHash('sha1').update(r.guid || r.title).digest('hex') })).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));

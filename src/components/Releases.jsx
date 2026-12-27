@@ -178,6 +178,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
   const show = smart && mediaType === 'tv' && tmdbId && (stream === 'tv' || stream === 'anime'), anime = stream === 'anime';
   const [season, setSeason] = useState('all'), [mode, setMode] = useState('season'), [episode, setEpisode] = useState(1), [seasons, setSeasons] = useState(null), [more, setMore] = useState(false);
   const [d, setD] = useState({ key: '', items: [], error: null });
+  const [moreTb, setMoreTb] = useState(false);
   const [sent, setSent] = useState({}), [shown, setShown] = useState({}), [res, setRes] = useState('All'), [aud, setAud] = useState('any'), [sort, setSort] = useState('best'), [disk, setDisk] = useState(null);
   // TorBox: which releases it already has, and the one being opened
   const { data: tb } = useData('/torbox', { maxAge: 60000 }), [cached, setCached] = useState(() => new Set()), [tbOpen, setTbOpen] = useState(null), [tbMode, setTbMode] = useState('choose');
@@ -195,17 +196,22 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
       if (season !== 'all' && season !== 'other' && mode === 'episode') q.set('episode', episode);
       if (dub) q.set('audio', 'dub');
     }
-    api(`/releases?${q}`)
+    // TorBox: the first cached copies come back quickly; while indexers are still answering, ask again for the rest
+    let polls = 0, pollT;
+    const load = () => api(`/releases?${q}`)
       .then((r) => {
         if (!live) return;
+        if (fromTb && r.more && polls++ < 8) pollT = setTimeout(load, 2500);
+        setMoreTb(!!(fromTb && r.more));
         const xs = Array.isArray(r) ? r : r.items;
         if (r.show) setSeasons(r.show.seasons);
         if (fromTb) setCached(new Set(xs.map((x) => x.hash)));
         setD({ key, error: null, items: xs.map((x) => ({ ...x, ...parseRelease(x.title), lang: VIDEO.includes(stream) ? langsOf(x.title, { anime }) : null })) });
       })
       .catch((e) => live && setD({ key, items: [], error: e.message }));
+    load();
     api('/disk').then((x) => live && setDisk(x)).catch(() => {});
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(pollT); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // TorBox list: the real audio and subtitle languages of the top releases, read from the files (filled in as they come)
   const [langs, setLangs] = useState({});
@@ -332,12 +338,14 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
       {vpnSheet}
       {tbOpen && <TorBoxSheet mode={tbMode} r={tbOpen} cached={cached.has(tbOpen.hash)} stream={stream} tmdbId={tmdbId} mediaType={mediaType} canSave={!!tb?.canSave} onClose={() => setTbOpen(null)} />}
       {picker}
+      {fromTb && moreTb && d.items.length > 0 && <p className="soft tb-more"><span className="tb-dot" />Finding more cached copies…</p>}
       {show && season !== 'all' && season !== 'other' && mode === 'season' && <p className="soft ep-tip">For a whole season, a season pack is easiest. If there isn&rsquo;t one, pick <b>One episode</b> and get them one by one.</p>}
     </>
   );
   if (loading) return <div className="rels">{head}<div className="searching" role="status"><Lottie name="loader" size={130} /><p>{show && season !== 'all' ? 'Searching a few ways at once for what you picked.' : 'Asking your indexers. This usually takes about ten seconds.'}</p></div></div>;
   if (d.error && fromTb) return <div className="rels">{head}<div className="empty"><h3>TorBox search didn&rsquo;t work</h3><p>{d.error}</p>{/set up|api key|accept/i.test(d.error) ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
   if (d.error) return <div className="rels">{head}<div className="note err"><b>The search didn&rsquo;t finish.</b> {d.error}</div></div>;
+  if (!d.items.length && fromTb && moreTb) return <div className="rels">{head}<div className="empty"><h3>Still looking</h3><p>Your indexers are slow to answer this one. Cached copies show here as soon as they arrive.</p></div></div>;
   if (!d.items.length && fromTb) return <div className="rels">{head}<div className="empty"><h3>{d.error ? 'TorBox search didn’t work' : 'Not on TorBox yet'}</h3><p>{d.error || 'TorBox has no cached copy of this one. Your indexers can still find it.'}</p>{/set up|api key/i.test(d.error || '') ? <a className="btn tile small" href="#/settings/torbox">TorBox settings</a> : <button className="btn lit small" onClick={onIndexers}>Search indexers</button>}</div></div>;
   if (!d.items.length) return <div className="rels">{head}<div className="empty"><h3>Nothing found</h3><p>Try fewer words, or leave out the year. If this keeps happening, run the indexer finder in Settings.</p><a className="btn tile small" href="#/indexers">Indexers</a></div></div>;
   const block = (title, xs, note) => xs.length > 0 && <section className="rel-group" key={title}><h3>{title}<small>{xs.length}</small></h3>{note && <p className="soft">{note}</p>}{xs.map(row)}</section>;
