@@ -45,6 +45,12 @@ sub init()
     end for
     m.navAt = 0
     m.inNav = false
+    tip = NewLabel("Medium", 22, Ink().ink3)
+    tip.text = "★ on the remote: Search"
+    tip.width = 400
+    tip.horizAlign = "right"
+    tip.translation = [1424, 134]
+    m.nav.appendChild(tip)
 
     m.top.findNode("bdTimer").observeField("fire", "loadBackdrop")
     m.top.findNode("giveUp").observeField("fire", "build")
@@ -292,7 +298,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         return false
     end if
-    if key = "up" then
+    ' Up from the first row, or Left from the first poster, reaches Search and Sign out
+    at = m.rows.rowItemFocused
+    edge = (key = "up") or (key = "left" and at <> invalid and at.count() = 2 and at[1] = 0)
+    if edge then
         m.inNav = true
         m.navAt = 0
         ButtonFocus(m.navBtns[0], true)
