@@ -7,7 +7,8 @@ import Sheet from './Sheet.jsx';
 
 // One release through TorBox: it fetches it in the cloud (instantly when cached), then you play a file
 // straight from TorBox or save the files into your library at full speed, with no seeding.
-export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canSave, onClose }) {
+// mode: 'play' (Play button), 'save' (Download button: starts saving once ready), 'choose' (both)
+export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canSave, onClose, mode = 'choose' }) {
   const { say } = useApp();
   const [id, setId] = useState(null), [it, setIt] = useState(null), [err, setErr] = useState(null);
   const [pick, setPick] = useState(null), [job, setJob] = useState(null), [busy, setBusy] = useState(null);
@@ -72,10 +73,16 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
   };
   const toggle = (f) => setPick((p) => { const n = new Set(p); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; });
 
+  // Download button: save as soon as TorBox is ready (all the video files)
+  const autoSaved = useRef(false);
+  useEffect(() => {
+    if (mode !== 'save' || autoSaved.current || !it?.ready || !pick || !canSave || job) return;
+    autoSaved.current = true; save();
+  }, [mode, it?.ready, pick, canSave]); // eslint-disable-line react-hooks/exhaustive-deps
   const files = it?.files || [], videos = files.filter((f) => f.video), many = videos.length > 1;
   const chosen = files.filter((f) => pick?.has(f.id)), chosenSize = chosen.reduce((a, f) => a + (f.size || 0), 0);
   return (
-    <Sheet title="TorBox" onClose={onClose} wide className="tb-sheet">
+    <Sheet title={mode === 'play' ? 'Play from TorBox' : mode === 'save' ? 'Save from TorBox' : 'TorBox'} onClose={onClose} wide className={`tb-sheet tb-${mode}`}>
       <p className="tb-what" title={r.title}><Lightning size={16} weight="fill" />{r.title}</p>
       {err ? <div className="note">{err}</div> : !it ? (
         <p className="soft tb-wait"><span className="tb-dot" />{id == null ? 'Sending to TorBox' : 'Asking TorBox'}</p>
@@ -93,7 +100,7 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
                 {many && <input type="checkbox" checked={!!pick?.has(f.id)} onChange={() => toggle(f)} aria-label={`Save ${f.name}`} />}
                 <div className="tb-name"><b title={f.name}>{f.name}</b><small className="soft">{fmtBytes(f.size)}</small></div>
                 <span className="tb-do">
-                  <button className="btn lit small" disabled={!!busy} onClick={() => vlc(f)}><Play size={15} weight="fill" />VLC</button>
+                  <button className={`btn lit ${mode === 'play' ? '' : 'small'}`} disabled={!!busy} onClick={() => vlc(f)}><Play size={mode === 'play' ? 18 : 15} weight="fill" />{mode === 'play' ? 'Play in VLC' : 'VLC'}</button>
                   {!phone && <button className="btn tile small" disabled={!!busy} onClick={() => open(f)} title="Open in the browser (plays MP4 / H.264 files)"><ArrowSquareOut size={15} />Browser</button>}
                   <button className="btn tile small" onClick={() => copy(f)} aria-label="Copy the stream link"><Copy size={15} /></button>
                 </span>

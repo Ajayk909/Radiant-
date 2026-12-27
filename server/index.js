@@ -437,6 +437,14 @@ async function searchOnce(q, stream, subKey) {
   })).filter((r) => r.protocol === 'torrent');
 }
 
+// A title's IMDb ID (TorBox searches by it), through Seerr
+const imdbMemo = new Map();
+async function imdbOf(kind, tmdbId) {
+  const k = `${kind}:${tmdbId}`;
+  if (!imdbMemo.has(k)) imdbMemo.set(k, call('seerr', `/api/v1/${kind === 'tv' ? 'tv' : 'movie'}/${tmdbId}`).then((d) => d?.externalIds?.imdbId || null).catch(() => { imdbMemo.delete(k); return null; }));
+  return imdbMemo.get(k);
+}
+
 // A show's seasons and names, for placing releases: TMDB (through Seerr), and AniList's names for anime
 const showMemo = new Map();
 async function showInfo(tmdbId, anime) {
@@ -460,6 +468,21 @@ async function showInfo(tmdbId, anime) {
 app.get('/api/releases', wrap(async (req) => {
   const stream = String(req.query.stream || '');
   const placed = req.query.place === '1' && ['tv', 'anime'].includes(stream) && /^\d+$/.test(String(req.query.tmdbId || ''));
+  // TorBox search: only what TorBox already has (instant), straight from TorBox, no indexers
+  if (req.query.source === 'torbox') {
+    const tmdbId = /^\d+$/.test(String(req.query.tmdbId || '')) ? Number(req.query.tmdbId) : null;
+    const kind = ['tv', 'anime'].includes(stream) && req.query.mediaType !== 'movie' ? 'tv' : 'movie';
+    let xs;
+    if (MOCK) xs = mock.releases(req.query.q, stream, placed && req.query).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, guid: 'tb:' + r.guid, indexer: 'TorBox', cached: true, hash: crypto.createHash('sha1').update(r.guid || r.title).digest('hex') }));
+    else {
+      const imdb = tmdbId ? await imdbOf(kind, tmdbId).catch(() => null) : null;
+      const season = /^\d+$/.test(req.query.season || '') ? Number(req.query.season) : null, episode = season && /^\d+$/.test(req.query.episode || '') ? Number(req.query.episode) : null;
+      xs = await tbx.search({ imdb, tmdb: tmdbId, kind, query: String(req.query.q || ''), season, episode });
+    }
+    if (stream === 'anime' || stream === 'tv') xs = xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
+    if (!placed) return best.rank(xs.sort((a, b) => (b.seeders || 0) - (a.seeders || 0)).slice(0, 100), stream);
+    return withPlaces(xs, MOCK ? mock.showInfo() : await showInfo(tmdbId, stream === 'anime'), req.query, stream);
+  }
   if (MOCK) {
     const xs = mock.releases(req.query.q, stream, placed && req.query).map((r) => ({ ...r, hash: r.hash || crypto.createHash('sha1').update(r.guid || r.title).digest('hex') })).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
     if (!placed) return best.rank(xs, stream);

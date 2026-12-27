@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CaretDown, Check, ClosedCaptioning, FilmReel, ListMagnifyingGlass, Play, Sparkle, Star, Trash, X } from '@phosphor-icons/react';
+import { CaretDown, Check, ClosedCaptioning, FilmReel, Lightning, ListMagnifyingGlass, Play, Star, Trash, X } from '@phosphor-icons/react';
 import { api, fmtBytes, tmdb } from '../api.js';
 import { useApp } from '../App.jsx';
-import { stale, useData } from '../lib/data.js';
+import { useData } from '../lib/data.js';
 import { useDialog } from './Sheet.jsx';
 import Releases from './Releases.jsx';
 import Card from './Card.jsx';
@@ -34,11 +34,12 @@ function Episodes({ item, files }) {
 }
 
 export default function Detail({ item }) {
-  const { close, say, play, remove } = useApp(), box = useDialog(close), relRef = useRef(null);
+  const { close, play, remove } = useApp(), box = useDialog(close), relRef = useRef(null);
   // Smart search: the season and episode picker with sorted results (shows and anime). Off: the plain list, as before.
   const [smart, setSmart] = useState(() => { try { return localStorage.getItem('radiant.smart') !== 'off'; } catch { return true; } });
   const flipSmart = () => setSmart((v) => { try { localStorage.setItem('radiant.smart', v ? 'off' : 'on'); } catch { /* private mode */ } return !v; });
-  const [rel, setRel] = useState(false), [req, setReq] = useState(null), [tape, setTape] = useState(false);
+  // Where to look for releases: 'torbox' (instant, only what TorBox has) or 'indexers' (everything, slower)
+  const [rel, setRel] = useState(null), [req] = useState(null), [tape, setTape] = useState(false);
   const { data } = useData(`/details/${item.type}/${item.id}`, { maxAge: 60000 });
   const d = { ...item, ...data, poster: data?.poster || item.poster, backdrop: data?.backdrop || item.backdrop };
   const owned = d.status === 5 || d.status === 4 || item.have > 0;
@@ -46,11 +47,6 @@ export default function Detail({ item }) {
   const { data: like } = useData(data ? `/similar/${item.type}/${item.id}` : null, { maxAge: 10 * 60 * 1000 });
   useEffect(() => { if (rel) relRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [rel]);
   const me = { id: item.id, type: item.type, title: d.title, poster: d.poster, backdrop: d.backdrop, year: d.year };
-  const request = async () => {
-    setReq('busy');
-    try { await api('/request', { method: 'POST', body: { type: item.type, id: item.id } }); setReq('done'); stale('/details', '/downloads'); say('ok', `${item.type === 'tv' ? 'Sonarr' : 'Radarr'} will fetch ${d.title}.`); }
-    catch (e) { setReq(null); say('err', e.message); }
-  };
   const asked = req === 'done' || [2, 3].includes(d.status), one = files?.length === 1 && files[0];
   const facts = [d.year, d.runtime ? `${Math.floor(d.runtime / 60) ? `${Math.floor(d.runtime / 60)}h ` : ''}${d.runtime % 60}m` : null, d.seasons ? `${d.seasons} season${d.seasons > 1 ? 's' : ''}` : null, d.genres?.slice(0, 3).join(', ')].filter(Boolean);
   return (
@@ -65,9 +61,9 @@ export default function Detail({ item }) {
         <div className="title-body">
           <div className="actions">
             {owned ? <span className="split"><button className="btn lit" onClick={() => play(me)}><Play size={18} weight="fill" />Play</button><button className="btn lit" onClick={() => play(me, { ask: true })} aria-label="Choose a player" title="Choose a player"><CaretDown size={16} weight="bold" /></button></span>
-              : asked ? <span className="btn done"><Check size={18} weight="bold" />Requested</span>
-              : <button className="btn lit" onClick={request} disabled={req === 'busy'}><Sparkle size={18} weight="fill" />{req === 'busy' ? 'Requesting' : 'Get it for me'}</button>}
-            {!rel && <button className="btn tile" onClick={() => setRel(true)}><ListMagnifyingGlass size={18} />Browse releases</button>}
+              : asked ? <span className="btn done"><Check size={18} weight="bold" />Requested</span> : null}
+            <button className={`btn ${rel === 'torbox' ? 'lit' : 'tile'} tb-search`} onClick={() => setRel('torbox')} aria-pressed={rel === 'torbox'} title="Instant: only releases TorBox already has"><Lightning size={18} weight="fill" />TorBox search</button>
+            <button className={`btn ${rel === 'indexers' ? 'lit' : 'tile'}`} onClick={() => setRel('indexers')} aria-pressed={rel === 'indexers'} title="Everything your indexers find (slower)"><ListMagnifyingGlass size={18} />Releases from indexers</button>
             {item.type === 'tv' && <button className={`btn tile smart-switch ${smart ? 'on' : ''}`} role="switch" aria-checked={smart} onClick={flipSmart} title={smart ? 'On: pick a season or episode, results sorted into groups' : 'Off: every result in one list, as it comes from your indexers'}><i aria-hidden="true" />Smart search</button>}
             {d.trailer && <button className="btn tile" onClick={() => { setTape(!tape); box.current.scrollTo({ top: 0, behavior: 'smooth' }); }}><FilmReel size={18} />{tape ? 'Close trailer' : 'Trailer'}</button>}
             {owned && <button className="btn tile bin" onClick={() => remove(me)}><Trash size={18} />Delete</button>}
@@ -82,7 +78,7 @@ export default function Detail({ item }) {
             {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
           </div>
           {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
-          {rel && <section className="block" ref={relRef}><h2>Releases</h2><Releases query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
+          {rel && <section className="block" ref={relRef}><h2>{rel === 'torbox' ? 'On TorBox' : 'From your indexers'}</h2><Releases key={rel} source={rel} onIndexers={() => setRel('indexers')} query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
           {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>

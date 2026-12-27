@@ -70,6 +70,35 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
     return [...out];
   }
 
+  // ---- Searching TorBox itself (its Search API): only releases it already has, no indexers involved ----
+  const SEARCH = 'https://search-api.torbox.app';
+  async function sget(p, query) {
+    const u = new URL(SEARCH + p);
+    for (const [a, b] of Object.entries(query || {})) if (b != null && b !== '') u.searchParams.set(a, String(b));
+    const r = await fetch(u, { headers: { Authorization: `Bearer ${await key()}` }, signal: AbortSignal.timeout(25000) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.success === false) throw Object.assign(new Error(d.detail || d.error || d.message || `TorBox search answered ${r.status}`), { status: 502 });
+    return d.data || {};
+  }
+  async function search({ imdb, tmdb, kind, query, season, episode }) {
+    if (!(await key())) throw Object.assign(new Error('TorBox is not set up. Add your API key in Settings → TorBox.'), { status: 409 });
+    const q = { check_cache: 'true', metadata: 'false', season, episode };
+    let list = [];
+    for (const id of [imdb && `imdb:${imdb}`, tmdb && `${kind === 'tv' ? 'tmdb_tv' : 'tmdb'}:${tmdb}`, tmdb && `tmdb:${tmdb}`].filter(Boolean)) {
+      list = (await sget(`/torrents/${id}`, q).catch((e) => { log('torbox search:', e.message); return null; }))?.torrents || [];
+      if (list.length) break;
+    }
+    if (!list.length && query) list = (await sget(`/torrents/search/${encodeURIComponent(query)}`, q).catch(() => null))?.torrents || [];
+    const seen = new Set();
+    return list.filter((t) => t.cached === true || t.cached === 'true').map((t) => {
+      const hash = String(t.hash || '').toLowerCase();
+      return {
+        guid: `tb:${hash}`, title: t.raw_title || t.title, size: Number(t.size) || 0, seeders: t.last_known_seeders ?? null, leechers: t.last_known_peers ?? null,
+        indexer: 'TorBox', age: null, protocol: 'torrent', hash, magnetUrl: t.magnet || (hash ? `magnet:?xt=urn:btih:${hash}` : null), downloadUrl: null, cached: true,
+      };
+    }).filter((r) => r.hash && r.title && !seen.has(r.hash) && seen.add(r.hash));
+  }
+
   // ---- Sending a release to TorBox ----
   // `got` is { magnet } or { torrent: Buffer }, as Radiant's release fetcher returns it
   async function add(got, name) {
@@ -146,5 +175,5 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
   }
   const listJobs = () => [...jobs.values()].sort((a, b) => b.started - a.started).slice(0, 20);
 
-  return { status, setKey, forget, cached, add, item, remove, link, save, jobs: listJobs, writable, key };
+  return { status, setKey, forget, cached, search, add, item, remove, link, save, jobs: listJobs, writable, key };
 }

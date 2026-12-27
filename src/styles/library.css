@@ -227,3 +227,7 @@ select option:checked { background-color: #3a2f6b; }
 .tb-job { flex: 1; display: grid; gap: 2px; }
 .tb-job b { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 560px) { .tb-files li { flex-wrap: wrap; } .tb-do { width: 100%; } .tb-do .btn { flex: 1; } }
+.btn.tb-search svg { color: #ffc23a; }
+.btn.lit.tb-search svg { color: inherit; }
+.tb-sheet.tb-play .tb-files li { padding: 14px; }
+.tb-sheet.tb-play .tb-save { opacity: .85; }
