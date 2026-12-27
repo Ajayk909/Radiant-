@@ -130,10 +130,11 @@ sub onPick()
         m.pick = x
         m.top.findNode("again").control = "stop"
         m.status.text = "Getting it ready…"
-        body = { title: AnyStr(x.title) }
-        if x.magnetUrl <> invalid then body.magnetUrl = x.magnetUrl
-        if x.downloadUrl <> invalid then body.downloadUrl = x.downloadUrl
-        if x.hash <> invalid then body.hash = x.hash
+        ' Quoted keys keep their capitals (Roku lowercases plain ones, and Radiant reads magnetUrl, not magneturl)
+        body = { "title": AnyStr(x.title) }
+        if x.magnetUrl <> invalid then body["magnetUrl"] = x.magnetUrl
+        if x.downloadUrl <> invalid then body["downloadUrl"] = x.downloadUrl
+        if x.hash <> invalid then body["hash"] = x.hash
         Api("POST", "/torbox/add", body, "onAdded")
     else if m.mode = "files" then
         playFile(m.videos[i])
@@ -205,7 +206,7 @@ end sub
 sub playFile(f as object)
     m.playing = f
     m.status.text = "Starting…"
-    Api("POST", "/torbox/play", { id: m.tbId, fileId: f.id, name: AnyStr(f.name) }, "onPlayLink")
+    Api("POST", "/torbox/play", { "id": m.tbId, "fileId": f.id, "name": AnyStr(f.name) }, "onPlayLink")
 end sub
 
 sub onPlayLink(ev as object)

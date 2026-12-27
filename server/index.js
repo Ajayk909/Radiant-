@@ -1312,7 +1312,7 @@ app.post('/api/torbox/cached', wrap(async (req) => {
   return { cached: await tbx.cached(hashes) };
 }));
 app.post('/api/torbox/add', wrap(async (req) => {
-  const { downloadUrl, magnetUrl, title, hash } = req.body || {};
+  const b = req.body || {}, downloadUrl = b.downloadUrl ?? b.downloadurl, magnetUrl = b.magnetUrl ?? b.magneturl, { title, hash } = b; // older TV apps sent lowercase names
   await tbGuard(req, { adding: true });
   if (MOCK) { tbOwner.set('1', req.user?.id); return { id: 1 }; }
   // A cached release is known by its hash, so a magnet made from it is enough (and much faster than fetching a .torrent)
@@ -1328,7 +1328,7 @@ app.get('/api/torbox/item/:id', wrap(async (req) => { await tbGuard(req); tbMine
 app.delete('/api/torbox/item/:id', wrap(async (req) => { if (!MOCK) await tbx.remove(req.params.id); return { ok: true }; }));
 // A link VLC (or the browser) can open. It points back at Radiant, which hands out the CDN link, so the key never leaves.
 app.post('/api/torbox/play', wrap(async (req) => {
-  const { id, fileId, name } = req.body || {};
+  const { id, name } = req.body || {}, fileId = req.body?.fileId ?? req.body?.fileid;
   if (id == null || fileId == null) throw new HttpError(400, 'Which file?');
   await tbGuard(req); tbMine(req, id);
   return { url: `${origin(req)}/tb/${tbSign(id, fileId)}/${encodeURIComponent(String(name || 'video').slice(0, 120))}` };
