@@ -14,6 +14,8 @@ sub init()
     m.posterName.color = k.ink2
     m.list = m.top.findNode("list")
     m.list.observeField("itemSelected", "onPick")
+    ' Takes the focus while you're on the filters (the pills are redrawn, so focus can't live on one)
+    m.hold = m.top.findNode("hold")
     m.top.findNode("again").observeField("fire", "searchTorBox")
     m.top.findNode("check").observeField("fire", "checkItem")
     m.busy = false
@@ -28,7 +30,7 @@ end sub
 
 sub onFocusChange()
     if m.top.hasFocus() then
-        if m.zone = "filters" and m.fBtns <> invalid then m.fBtns[m.fAt].setFocus(true) else m.list.setFocus(true)
+        if m.zone = "list" then m.list.setFocus(true) else m.hold.setFocus(true)
     end if
 end sub
 
@@ -155,6 +157,7 @@ function langsOf(name as string) as object
         ["Korean", "(korean|[^a-z]kor[^a-z])"], ["Japanese", "(japanese|[^a-z]jpn[^a-z]|[^a-z]jap[^a-z])"], ["Chinese", "(chinese|mandarin|cantonese)"],
         ["Spanish", "(spanish|latino|castellano|[^a-z]spa[^a-z])"], ["French", "(french|truefrench|[^a-z]vff[^a-z]|[^a-z]fre[^a-z])"], ["German", "(german|[^a-z]ger[^a-z])"],
         ["Italian", "(italian|[^a-z]ita[^a-z])"], ["Russian", "(russian|[^a-z]rus[^a-z])"], ["Ukrainian", "(ukr|ukrainian)"], ["Polish", "(polish|[^a-z]pl[^a-z])"],
+        ["Portuguese", "(portuguese|dublado|pt[-._ ]?br|[^a-z]por[^a-z])"],
         ["Multi audio", "(multi|dual)"]
     ]
     for each p in pairs
@@ -188,7 +191,6 @@ sub drawFilters()
         ButtonFocus(b, m.zone = "filters" and m.fAt = i)
     end for
     m.status.translation = [500 + x + 20, 250]
-    if m.zone = "filters" then m.fBtns[m.fAt].setFocus(true)
 end sub
 
 sub cycleFilter()
@@ -343,6 +345,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.mode = "torbox" then
         if m.zone = "list" and (key = "up" or key = "left") then
             m.zone = "filters"
+            m.hold.setFocus(true)
             drawFilters()
             return true
         else if m.zone = "filters" then

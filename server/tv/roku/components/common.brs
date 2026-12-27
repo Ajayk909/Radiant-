@@ -208,14 +208,18 @@ function NewButton(text as string, id as string) as object
 end function
 
 sub ButtonFocus(b as object, on as boolean)
-    l = b.findNode("label")
+    ' By position, never findNode: on a real Roku findNode searches the whole screen and hands back the FIRST
+    ' button's parts, so every button was recolouring the first one. (NewButton adds: glass, white, text.)
+    bgOff = b.getChild(0)
+    bgOn = b.getChild(1)
+    l = b.getChild(2)
     if on then
-        b.findNode("bgOn").opacity = 1
-        b.findNode("bgOff").opacity = 0
+        bgOn.opacity = 1
+        bgOff.opacity = 0
         l.color = Ink().dark
     else
-        b.findNode("bgOn").opacity = 0
-        b.findNode("bgOff").opacity = 1
+        bgOn.opacity = 0
+        bgOff.opacity = 1
         l.color = Ink().ink
     end if
 end sub

@@ -14,6 +14,7 @@
     <Label id="kicker" translation="[500, 104]" />
     <Label id="heading" width="1324" translation="[500, 140]" />
     <Group id="filters" translation="[500, 232]" visible="false" />
+    <Group id="hold" focusable="true" />
     <Label id="status" width="1324" translation="[500, 250]" />
     <MarkupList id="list" translation="[500, 340]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
       numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
