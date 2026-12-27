@@ -176,13 +176,17 @@ function ExtOf(name as string) as string
     return Mid(n, i + 1)
 end function
 
-' A pill button: white when focused, glass when not
+'' A pill button: white when focused, glass when not. Both looks are drawn and faded, so the change always shows.
 function NewButton(text as string, id as string) as object
     g = CreateObject("roSGNode", "Group")
     g.id = id
-    bg = g.createChild("Poster")
-    bg.id = "bg"
-    bg.uri = "pkg:/images/pill_off.9.png"
+    off = g.createChild("Poster")
+    off.id = "bgOff"
+    off.uri = "pkg:/images/pill_off.9.png"
+    onp = g.createChild("Poster")
+    onp.id = "bgOn"
+    onp.uri = "pkg:/images/pill_on.9.png"
+    onp.opacity = 0
     l = g.createChild("Label")
     l.id = "label"
     l.font = Font("SemiBold", 30)
@@ -191,23 +195,27 @@ function NewButton(text as string, id as string) as object
     l.height = 76
     l.vertAlign = "center"
     w = l.localBoundingRect().width + 84
-    if w < 160 then w = 160
+    if w < 170 then w = 170
     l.width = w
     l.horizAlign = "center"
-    bg.width = w
-    bg.height = 76
+    off.width = w
+    off.height = 76
+    onp.width = w
+    onp.height = 76
+    g.scaleRotateCenter = [w / 2, 38]
     g.addFields({ w: w })
     return g
 end function
 
 sub ButtonFocus(b as object, on as boolean)
-    bg = b.findNode("bg")
     l = b.findNode("label")
     if on then
-        bg.uri = "pkg:/images/pill_on.9.png"
+        b.findNode("bgOn").opacity = 1
+        b.findNode("bgOff").opacity = 0
         l.color = Ink().dark
     else
-        bg.uri = "pkg:/images/pill_off.9.png"
+        b.findNode("bgOn").opacity = 0
+        b.findNode("bgOff").opacity = 1
         l.color = Ink().ink
     end if
 end sub

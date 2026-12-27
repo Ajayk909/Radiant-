@@ -16,8 +16,31 @@ sub init()
     m.asked = ""
     m.top.observeField("focusedChild", "onFocusChange")
     m.status.text = "TRENDING NOW"
+    m.lib = []
     Api("GET", "/trending", invalid, "onResults", "")
+    ' Your own titles match as you type (the catalogue search only matches whole words)
+    Api("GET", "/library/movies", invalid, "onLib")
+    Api("GET", "/library/tv", invalid, "onLib")
 end sub
+
+sub onLib(ev as object)
+    r = TakeTask(ev)
+    if Ok(r) and type(r.data) = "roArray" then
+        for each it in r.data
+            if it.poster <> invalid then m.lib.push(it)
+        end for
+    end if
+end sub
+
+function libMatches(q as string) as object
+    out = []
+    n = LCase(q)
+    for each it in m.lib
+        if Instr(1, LCase(AnyStr(it.title)), n) > 0 then out.push(it)
+        if out.count() >= 15 then exit for
+    end for
+    return out
+end function
 
 sub onFocusChange()
     if m.top.hasFocus() then
@@ -48,14 +71,18 @@ sub onResults(ev as object)
     if r.tag <> m.asked then return
     root = CreateObject("roSGNode", "ContentNode")
     n = 0
-    if Ok(r) and type(r.data) = "roArray" then
-        for each it in r.data
-            if it.poster <> invalid and n < 30 then
-                PosterNode(root, it)
-                n = n + 1
-            end if
-        end for
-    end if
+    seen = {}
+    found = []
+    if r.tag <> "" then found.append(libMatches(r.tag))
+    if Ok(r) and type(r.data) = "roArray" then found.append(r.data)
+    for each it in found
+        key = AnyStr(it.type) + ":" + AnyStr(it.id)
+        if it.poster <> invalid and n < 30 and not seen.doesExist(key) then
+            seen[key] = true
+            PosterNode(root, it)
+            n = n + 1
+        end if
+    end for
     m.grid.content = root
     if r.tag <> "" then
         if n = 0 then
