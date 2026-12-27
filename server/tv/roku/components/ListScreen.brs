@@ -95,6 +95,7 @@ sub onReleases(ev as object)
     more = false
     if type(r.data) = "roAssociativeArray" then more = IsTrue(r.data.more)
     keep = m.list.itemFocused
+    items = forTv(items)
     m.releases = items
     root = CreateObject("roSGNode", "ContentNode")
     for each x in items
@@ -253,3 +254,23 @@ sub showReleases(r as object)
     m.list.content = root
     m.status.text = r.data.items.count().toStr() + " ready to play  ·  pick one"
 end sub
+
+' For the TV: no cinema recordings or old XviD files (they look bad or stutter), and 1080p first, then 720p, then 4K
+function forTv(items as object) as object
+    bad = CreateObject("roRegex", "(^|[._ \-\[(])(cam|hdcam|camrip|ts|hdts|telesync|tc|telecine|xvid|divx)([._ \-\])]|$)", "i")
+    out = []
+    for each x in items
+        name = AnyStr(x.title)
+        if not bad.isMatch(name) then
+            q = QualityOf(name)
+            r = 3
+            if q = "1080p" then r = 0
+            if q = "720p" then r = 1
+            if q = "4K" then r = 2
+            x.rank = r
+            out.push(x)
+        end if
+    end for
+    out.SortBy("rank")
+    return out
+end function
