@@ -51,9 +51,31 @@ function Ok(r as object) as boolean
     return r.status >= 200 and r.status < 300 and r.data <> invalid
 end function
 
+' Encodes text for a web address. Written out by hand: real Roku TVs don't allow roUrlTransfer on the screen thread.
 function UrlEsc(s as dynamic) as string
-    u = CreateObject("roUrlTransfer")
-    return u.Escape(AnyStr(s))
+    t = AnyStr(s)
+    out = ""
+    hexd = "0123456789ABCDEF"
+    for i = 1 to Len(t)
+        ch = Mid(t, i, 1)
+        c = Asc(ch)
+        if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c = 45 or c = 46 or c = 95 or c = 126 then
+            out = out + ch
+        else
+            enc = []
+            if c < 128 then
+                enc = [c]
+            else if c < 2048 then
+                enc = [192 + Int(c / 64), 128 + (c mod 64)]
+            else
+                enc = [224 + Int(c / 4096), 128 + (Int(c / 64) mod 64), 128 + (c mod 64)]
+            end if
+            for each b in enc
+                out = out + "%" + Mid(hexd, Int(b / 16) + 1, 1) + Mid(hexd, (b mod 16) + 1, 1)
+            end for
+        end if
+    end for
+    return out
 end function
 
 function AnyStr(v as dynamic) as string
