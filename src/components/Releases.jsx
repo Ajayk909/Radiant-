@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { langsOf } from '../lib/langs.js';
-import { DownloadSimple, Check, ShieldWarning, ShieldCheck, ListChecks, Images, CaretDown, CaretLeft, CaretRight, X, ArrowSquareOut, SpeakerHigh, ClosedCaptioning, Sparkle, Lightning, Play } from '@phosphor-icons/react';
+import { langsFromTracks, langsOf } from '../lib/langs.js';
+import { DownloadSimple, Check, ShieldWarning, ShieldCheck, ListChecks, Images, CaretDown, CaretLeft, CaretRight, X, ArrowSquareOut, SpeakerHigh, ClosedCaptioning, Sparkle, Lightning } from '@phosphor-icons/react';
 import { useData } from '../lib/data.js';
 import TorBoxSheet from './TorBoxSheet.jsx';
 import { api, fmtBytes, parseRelease } from '../api.js';
@@ -207,6 +207,21 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
     api('/disk').then((x) => live && setDisk(x)).catch(() => {});
     return () => { live = false; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // TorBox list: the real audio and subtitle languages of the top releases, read from the files (filled in as they come)
+  const [langs, setLangs] = useState({});
+  useEffect(() => {
+    if (!fromTb || loading || !d.items.length) return undefined;
+    let live = true, t, tries = 0;
+    const top = [...d.items].sort(BY[sort] || BY.seeders).slice(0, 8).map((x) => ({ hash: x.hash, magnetUrl: x.magnetUrl }));
+    const ask = async () => {
+      const got = await api('/torbox/langs', { method: 'POST', body: { items: top } }).catch(() => null);
+      if (!live || !got) return;
+      setLangs((o) => ({ ...o, ...Object.fromEntries(Object.entries(got).filter(([, v]) => v && v !== 'pending')) }));
+      if (Object.values(got).includes('pending') && ++tries < 20) t = setTimeout(ask, 2500);
+    };
+    ask();
+    return () => { live = false; clearTimeout(t); };
+  }, [fromTb, loading, d.items]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (fromTb || !tb?.connected || loading) return undefined;
     const hashes = d.items.map((x) => x.hash).filter(Boolean);
@@ -221,8 +236,9 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
     for (const x of d.items) for (const a of x.lang && !x.lang.guess ? x.lang.audio : []) if (!['English', 'Japanese', 'Hindi'].includes(a)) n.set(a, (n.get(a) || 0) + 1);
     return [...n].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([a]) => [a, a]);
   }, [d.items]);
-  const list = useMemo(() => d.items.filter((x) => (res === 'All' || x.tags.includes(res)) && audioFits(x, aud, anime))
-    .sort(BY[sort] || BY.seeders), [d.items, res, aud, sort, anime]);
+  const items = useMemo(() => (Object.keys(langs).length ? d.items.map((x) => (langs[x.hash]?.read ? { ...x, lang: langsFromTracks(langs[x.hash]) } : x)) : d.items), [d.items, langs]);
+  const list = useMemo(() => items.filter((x) => (res === 'All' || x.tags.includes(res)) && audioFits(x, aud, anime))
+    .sort(BY[sort] || BY.seeders), [items, res, aud, sort, anime]);
   const groups = useMemo(() => (show ? groupsOf(list, season, sort) : null), [list, season, show, sort]);
   // One "Best pick" per list on screen
   const picks = useMemo(() => new Set(show && groups ? [groups.packs, groups.whole, groups.eps, groups.extra].map((xs) => topOf(xs, disk?.free)) : [topOf(list, disk?.free)]), [show, groups, list, disk?.free]);
@@ -279,13 +295,13 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
         <div className="rel-main">
           <h4>{tidy || r.name}</h4>
           <div className="rel-tags">
-            {!fromTb && cached.has(r.hash) && <span className="tbc" title="TorBox has this: instant play, full-speed save"><Lightning size={12} weight="fill" />Cached</span>}
+            {cached.has(r.hash) && <span className="tbc" title="TorBox has this: instant play, full-speed save"><Lightning size={12} weight="fill" />Cached</span>}
             {picks.has(r.guid) && <span className="bestpick" title={r.why?.length ? `Why: ${r.why.join(', ')}` : 'The strongest choice here'}><Sparkle size={13} weight="fill" />Best pick{r.why?.length ? <em>{r.why.slice(0, 3).join(' · ')}</em> : null}</span>}
             {r.place?.group && <span className="grp">{r.place.group}</span>}
             {r.trust === 'low' && <span className="warn" title={r.reasons?.join('. ')}><ShieldWarning size={13} weight="fill" />Low trust: {r.reasons?.[0]}</span>}
             {r.trust === 'known' && <span className="good" title="A release group with a long track record"><ShieldCheck size={13} weight="fill" />{r.group}</span>}
             {r.tags.map((t) => <span key={t} className={t === 'Cam' ? 'warn' : ''}>{t === 'Cam' ? 'Filmed in a cinema' : t}</span>)}
-            {r.lang && <span className={`lang ${r.lang.guess ? 'guess' : ''} ${r.lang.multi ? 'multi' : ''}`} title={r.lang.guess ? `The release name doesn't say. Releases like this are usually ${r.lang.audio[0]}.` : `Audio: ${r.lang.audio.join(', ') || 'several languages'}${r.lang.more ? ' and more' : ''}`}>
+            {r.lang && <span className={`lang ${r.lang.guess ? 'guess' : ''} ${r.lang.multi ? 'multi' : ''} ${r.lang.real ? 'real' : ''}`} title={r.lang.real ? `Read from the file. Audio: ${r.lang.audio.join(', ') || 'unlabelled'}` : r.lang.guess ? `The release name doesn't say. Releases like this are usually ${r.lang.audio[0]}.` : `Audio: ${r.lang.audio.join(', ') || 'several languages'}${r.lang.more ? ' and more' : ''}`}>
               <SpeakerHigh size={13} weight="fill" />{r.lang.audio.length ? r.lang.audio.join(' · ') : 'Several languages'}{r.lang.more && r.lang.audio.length ? ' +' : ''}{r.lang.guess ? ' (probably)' : ''}
             </span>}
             {r.lang?.subs.length > 0 && <span className="lang subs" title="Subtitles"><ClosedCaptioning size={13} weight="fill" />{r.lang.subs[0] === 'Yes' ? 'Subtitles' : `${r.lang.subs.join(' · ')} subs`}</span>}
@@ -296,7 +312,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
         <span className="rel-act">
           {r.info && <PicButton info={r.info} on={!!shown[r.guid]} toggle={() => setShown((o) => ({ ...o, [r.guid]: !o[r.guid] }))} />}
           {fromTb ? <>
-            <button className="btn round lit tb-play" onClick={() => { setTbMode('play'); setTbOpen(r); }} aria-label={`Play ${r.title}`} title="Play now, straight from TorBox"><Play size={20} weight="fill" /></button>
+            <button className="btn round tb-btn hot tb-play" onClick={() => { setTbMode('play'); setTbOpen(r); }} aria-label={`Stream ${r.title} from TorBox`} title="Stream now, straight from TorBox"><Lightning size={20} weight="fill" /></button>
             <button className="btn round lit" onClick={() => { setTbMode('save'); setTbOpen(r); }} aria-label={`Save ${r.title} to your library`} title="Save to your library at full speed, no seeding"><DownloadSimple size={20} weight="bold" /></button>
           </> : <>
           {(r.place ? ['season', 'complete', 'batch'].includes(r.place.kind) : r.pack) && st !== 'done' && <button className="btn tile small rel-pick" onClick={() => gate((vpnOk) => pickEpisodes({ downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, title: r.title, tmdbId, stream, vpnOk }))} title="See the episodes in this release and download only the ones you tick"><ListChecks size={17} />Pick episodes</button>}

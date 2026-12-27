@@ -439,15 +439,40 @@ async function searchOnce(q, stream, subKey, onlyIds) {
   })).filter((r) => r.protocol === 'torrent');
 }
 
-// A quick search for TorBox: every indexer at once, each on its own, keeping whatever has answered after `ms`.
-// Slow indexers don't hold the list up (TorBox's own search service was shut down, so the indexers are the catalogue).
-async function searchQuick(qs, stream, ms = 12000) {
-  let ids = IX_FOR[stream] ? await ix.forCategory(IX_FOR[stream]).catch(() => []) : [];
-  if (!ids.length) ids = (await call('prowlarr', '/api/v1/indexer').catch(() => [])).filter((i) => i.enable && i.protocol === 'torrent').map((i) => i.id);
-  const got = [];
-  const jobs = qs.flatMap((q) => (ids.length ? ids.map((id) => [q, [id]]) : [[q, null]])).map(([q, only]) => searchOnce(q, stream, null, only).then((xs) => { got.push(...xs); }).catch(() => {}));
-  await Promise.race([Promise.allSettled(jobs), new Promise((r) => setTimeout(r, ms))]);
-  return got;
+// TorBox search, made fast: every indexer is asked at once and each answer is checked against TorBox's cache as it
+// arrives, so the list can show as soon as enough instant copies are in, without waiting for the slowest indexer.
+// The search keeps running in the background and its full answer is remembered for 30 minutes (opening a title warms it).
+const tbRuns = new Map(); // key -> run
+function tbRun(key, qs, stream) {
+  const old = tbRuns.get(key);
+  if (old && Date.now() - old.at < (old.done ? 30 * 60e3 : 2 * 60e3)) return old;
+  const run = { at: Date.now(), found: new Map(), hot: new Set(), done: false, pending: 0 };
+  tbRuns.set(key, run);
+  if (tbRuns.size > 300) for (const [k, v] of tbRuns) if (Date.now() - v.at > 30 * 60e3) tbRuns.delete(k);
+  (async () => {
+    let ids = IX_FOR[stream] ? await ix.forCategory(IX_FOR[stream]).catch(() => []) : [];
+    if (!ids.length) ids = (await call('prowlarr', '/api/v1/indexer').catch(() => [])).filter((i) => i.enable && i.protocol === 'torrent').map((i) => i.id);
+    const pairs = qs.flatMap((q) => (ids.length ? ids.map((id) => [q, [id]]) : [[q, null]]));
+    run.pending = pairs.length;
+    await Promise.allSettled(pairs.map(async ([q, only]) => {
+      try {
+        const xs = await searchOnce(q, stream, null, only);
+        const fresh = [];
+        for (const r of xs) if (r.hash && !run.found.has(r.hash)) { run.found.set(r.hash, r); fresh.push(r.hash); }
+        if (fresh.length) for (const h of await tbx.cached(fresh).catch(() => [])) run.hot.add(h);
+      } finally { run.pending--; }
+    }));
+    run.done = true;
+  })().catch(() => { run.done = true; });
+  return run;
+}
+// Wait only as long as it's worth it: plenty found quickly, a few found a little later, or 7 s at most
+async function tbWait(run) {
+  for (;;) {
+    const t = Date.now() - run.at, n = run.hot.size;
+    if (run.done || t > 7000 || (n >= 8 && t > 1500) || (n >= 3 && t > 3500) || (n >= 1 && t > 5000)) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
 }
 
 // A show's seasons and names, for placing releases: TMDB (through Seerr), and AniList's names for anime
@@ -485,10 +510,10 @@ app.get('/api/releases', wrap(async (req) => {
       const season = /^\d+$/.test(req.query.season || '') ? Number(req.query.season) : null, episode = season && /^\d+$/.test(req.query.episode || '') ? Number(req.query.episode) : null;
       const qs = [name];
       if (placed && season) qs.push(episode ? `${name} S${pad(season)}E${pad(episode)}` : `${name} S${pad(season)}`);
-      const found = await searchQuick(qs, stream);
-      const byHash = new Map(); for (const r of found) if (r.hash && !byHash.has(r.hash)) byHash.set(r.hash, r);
-      const hot = new Set(await tbx.cached([...byHash.keys()]).catch(() => []));
-      xs = [...byHash.values()].filter((r) => hot.has(r.hash)).map((r) => ({ ...r, cached: true }));
+      const run = tbRun(`${stream}:${qs.join('|')}`, qs, stream);
+      if (req.query.warm === '1') return { warming: true };
+      await tbWait(run);
+      xs = [...run.found.values()].filter((r) => run.hot.has(r.hash)).map((r) => ({ ...r, cached: true }));
       if (placed) return withPlaces(xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) })), info, req.query, stream);
     }
     if (stream === 'anime' || stream === 'tv') xs = xs.filter((r) => !isBook(r.title)).map((r) => ({ ...r, pack: isPack(r.title) }));
@@ -1201,7 +1226,7 @@ app.post('/api/torbox/add', wrap(async (req) => {
   const { downloadUrl, magnetUrl, title } = req.body || {};
   if (MOCK) return { id: 1 };
   const got = magnetUrl?.startsWith('magnet:') ? { magnet: magnetUrl } : await fetchRelease(downloadUrl || magnetUrl);
-  return tbx.add(got, title);
+  return tbx.add(got, title, { mine: true });
 }));
 app.get('/api/torbox/item/:id', wrap(async (req) => (MOCK ? mock.torboxItem() : tbx.item(req.params.id))));
 app.delete('/api/torbox/item/:id', wrap(async (req) => { if (!MOCK) await tbx.remove(req.params.id); return { ok: true }; }));
@@ -1230,6 +1255,13 @@ app.post('/api/torbox/save', wrap(async (req) => {
       await notes.notify({ title: '⚡ Saved from TorBox', message: `${title || 'Download'} is in your library${ROUTE ? ' (being sorted now)' : ''}.`, tags: ['zap'], kind: 'download' }).catch(() => {});
     },
   });
+}));
+// Audio and subtitle languages: for one file being played, or for the top of a list (filled in as they're read)
+app.get('/api/torbox/tracks/:id/:fileId', wrap(async (req) => (MOCK ? { file: 'Demo.Movie.mkv', audio: [{ lang: 'eng', ch: 6 }, { lang: 'hin', ch: 2 }], subs: [{ lang: 'eng' }, { lang: 'spa', forced: true }], read: true } : tbx.tracks(req.params.id, req.params.fileId))));
+app.post('/api/torbox/langs', wrap(async (req) => {
+  const list = (req.body?.items || []).slice(0, 40);
+  if (MOCK) return Object.fromEntries(list.slice(0, 5).map((x, i) => [x.hash, { audio: [{ lang: 'eng' }, ...(i % 2 ? [{ lang: 'hin' }] : [])], subs: [{ lang: 'eng' }], read: true }]));
+  return tbx.langsFor(list, 5);
 }));
 app.get('/api/torbox/jobs', wrap(async () => (MOCK ? [] : tbx.jobs())));
 

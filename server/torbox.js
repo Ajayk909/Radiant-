@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
+import { parseBuffer } from 'music-metadata';
 
 const API = 'https://api.torbox.app/v1/api';
 const PLANS = { 0: 'Free', 1: 'Essential', 2: 'Pro', 3: 'Standard' };
@@ -72,7 +73,15 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
 
   // ---- Sending a release to TorBox ----
   // `got` is { magnet } or { torrent: Buffer }, as Radiant's release fetcher returns it
-  async function add(got, name) {
+  const keep = new Set(); // hashes you added yourself: a language peek never removes these
+  let mineMemo = { at: 0, set: new Set() };
+  async function accountHashes() {
+    if (Date.now() - mineMemo.at < 30e3) return mineMemo.set;
+    const list = await tb('/torrents/mylist', { query: { bypass_cache: 'true', limit: 1000 } }).catch(() => null);
+    mineMemo = { at: Date.now(), set: new Set((Array.isArray(list) ? list : []).map((t) => String(t.hash || '').toLowerCase())) };
+    return mineMemo.set;
+  }
+  async function add(got, name, { mine = false } = {}) {
     const fd = new FormData();
     if (got.magnet) fd.append('magnet', got.magnet);
     else fd.append('file', new Blob([got.torrent], { type: 'application/x-bittorrent' }), 'release.torrent');
@@ -81,7 +90,9 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
     const d = await tb('/torrents/createtorrent', { method: 'POST', form: fd });
     const id = d?.torrent_id ?? d?.id;
     if (id == null) throw new Error('TorBox did not say which item it made.');
-    return { id, hash: d?.hash || null };
+    const h = String(d?.hash || /btih:([a-f0-9]{40})/i.exec(got.magnet || '')?.[1] || '').toLowerCase();
+    if (mine && h) keep.add(h);
+    return { id, hash: h || null };
   }
 
   // One item, in plain terms
@@ -105,6 +116,76 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
     const u = await tb('/torrents/requestdl', { query: { token: await key(), torrent_id: id, file_id: fileId, redirect: 'false' } });
     if (!u || typeof u !== 'string') throw new Error('TorBox did not give a link for this file.');
     return u;
+  }
+
+  // ---- Audio and subtitle languages, without downloading the film ----
+  // MKV files list their tracks at the very start, so the first ~0.75 MB is enough. MP4 often doesn't (left to the name).
+  const SUB = /\.(srt|ass|ssa|sub|vtt|idx|sup)$/i;
+  const MIME = { mkv: 'video/x-matroska', webm: 'video/webm', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime' };
+  async function readTracks(id, file) {
+    const ext = String(file.name).split('.').pop().toLowerCase();
+    if (!MIME[ext]) return null;
+    const r = await fetch(await link(id, file.id), { headers: { Range: 'bytes=0-786431' }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`TorBox link answered ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    const m = await parseBuffer(buf, { mimeType: MIME[ext] }, { duration: false, skipCovers: true, skipPostHeaders: true });
+    const tr = m.format.trackInfo || [];
+    // Matroska track types: 2 audio, 17 subtitles. MP4 parsers also give type names.
+    const isA = (t) => t.type === 2 || t.type === 'audio' || !!t.audio, isS = (t) => t.type === 17 || t.type === 'subtitle';
+    const lang = (t) => (t.language && !/^(und|zxx|mis)$/i.test(t.language) ? String(t.language).toLowerCase() : null);
+    return {
+      audio: tr.filter(isA).map((t) => ({ lang: lang(t), name: t.name || null, codec: t.codecName || null, ch: t.audio?.channels || null })),
+      subs: tr.filter(isS).map((t) => ({ lang: lang(t), name: t.name || null, forced: !!t.flagForced })),
+    };
+  }
+  // Subtitle files that come in the torrent ("English.srt", "2_eng.srt")
+  const sideSubs = (files) => files.filter((f) => SUB.test(f.name)).map((f) => ({ lang: (/(?:^|[^a-z])(eng|english|spa|spanish|fre|fra|french|ger|deu|german|ita|italian|por|portuguese|hin|hindi|jpn|japanese|kor|korean|chi|zho|chinese|ara|arabic|rus|russian|tur|turkish|dut|nld|dutch|pol|polish)(?:[^a-z]|$)/i.exec(f.name)?.[1] || '').toLowerCase() || null, name: f.name, file: true }));
+  async function tracks(id, fileId) {
+    const it = await item(id);
+    const f = it.files.find((x) => String(x.id) === String(fileId)) || it.files.find((x) => x.video);
+    if (!f) return null;
+    const t = await readTracks(id, f).catch((e) => { log('torbox tracks:', e.message); return null; });
+    return { file: f.name, audio: t?.audio || [], subs: [...(t?.subs || []), ...sideSubs(it.files)], read: !!t };
+  }
+  // For a list: find out the languages of releases TorBox has, remembered on disk by torrent hash.
+  // Each one is added to TorBox (instant when cached), read, and removed again unless it was already in the account.
+  const LANGS = path.join(dataDir, 'torbox-langs.json');
+  let langs = null; const probing = new Map(); let langSave = null;
+  const loadLangs = async () => (langs ??= await fsp.readFile(LANGS, 'utf8').then(JSON.parse).catch(() => ({})));
+  const keepLangs = () => { clearTimeout(langSave); langSave = setTimeout(() => fsp.writeFile(LANGS, JSON.stringify(langs)).catch(() => {}), 1500); };
+  let running = 0; const queue = [];
+  const slot = () => new Promise((res) => { if (running < 2) { running++; res(); } else queue.push(res); });
+  const free = () => { const n = queue.shift(); if (n) n(); else running--; };
+  async function probeOne(hash, magnet) {
+    await slot();
+    let id = null, had = false;
+    try {
+      had = (await accountHashes()).has(hash);
+      ({ id } = await add({ magnet: magnet || `magnet:?xt=urn:btih:${hash}` }));
+      let it = null;
+      for (let i = 0; i < 12; i++) { it = await item(id); if (it.ready) break; await new Promise((r) => setTimeout(r, 1500)); }
+      if (!it?.ready) return null;
+      const f = it.files.find((x) => x.video);
+      const t = f ? await readTracks(id, f).catch(() => null) : null;
+      const out = { at: Date.now(), audio: t?.audio || [], subs: [...(t?.subs || []), ...sideSubs(it.files)], read: !!t };
+      (await loadLangs())[hash] = out; keepLangs();
+      return out;
+    } finally {
+      if (id != null && !had && !keep.has(hash)) remove(id);
+      free();
+    }
+  }
+  async function langsFor(list, max = 5) {
+    const known = await loadLangs(), out = {};
+    let started = 0;
+    for (const { hash, magnetUrl } of list) {
+      const h = String(hash || '').toLowerCase();
+      if (!/^[a-f0-9]{40}$/.test(h)) continue;
+      if (known[h]) { out[h] = known[h]; continue; }
+      if (!probing.has(h) && started < max) { started++; probing.set(h, probeOne(h, magnetUrl).catch((e) => { log('torbox langs:', e.message); return null; }).finally(() => setTimeout(() => probing.delete(h), 60e3))); }
+      out[h] = probing.has(h) ? 'pending' : null;
+    }
+    return out;
   }
 
   // ---- Saving into the library (no seeding): files land in torrents/torbox, then Radarr/Sonarr/Lidarr import them ----
@@ -146,5 +227,5 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
   }
   const listJobs = () => [...jobs.values()].sort((a, b) => b.started - a.started).slice(0, 20);
 
-  return { status, setKey, forget, cached, add, item, remove, link, save, jobs: listJobs, writable, key };
+  return { status, setKey, forget, cached, tracks, langsFor, add, item, remove, link, save, jobs: listJobs, writable, key };
 }

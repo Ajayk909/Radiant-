@@ -15,6 +15,14 @@ const L = [
   ['Thai', /^thai$/], ['Vietnamese', /^(vie|vietnamese)$/], ['Indonesian', /^indonesian$/],
 ];
 const NAME = (w) => L.find(([, re]) => re.test(w))?.[0];
+// A track's language code (eng, hin, jpn, pt-BR…) as a name; unknown codes are shown as they are
+export const langName = (code) => { if (!code) return null; const c = String(code).toLowerCase().split(/[-_]/)[0]; return NAME(c) || ({ zho: 'Chinese', fra: 'French', deu: 'German', nld: 'Dutch', ces: 'Czech', ron: 'Romanian', ell: 'Greek', fas: 'Persian', may: 'Malay', msa: 'Malay', ind: 'Indonesian', tha: 'Thai', ben: 'Bengali', ukr: 'Ukrainian' })[c] || c.toUpperCase(); };
+// Real tracks (read from the file) in the same shape as a guess from the name
+export function langsFromTracks(t) {
+  const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+  const audio = uniq(t.audio.map((a) => langName(a.lang))), subs = uniq(t.subs.filter((x) => !x.forced).map((x) => langName(x.lang)));
+  return { audio, subs: subs.length ? subs : t.subs.length ? ['Yes'] : [], multi: audio.length > 1, more: false, guess: false, real: true };
+}
 // Subtitle phrases come out first, so "Eng-Subs" isn't read as English audio
 const SUBS = /\b(?:e-?subs?|eng-?subs?|engsubs?|english[\s.-]?subs?|subbed|hardsub\w*|softsub\w*|multi-?subs?|vostfr|subs?[\s.-]+((?:[a-z]{2,3}[\s.-]?)+))\b/gi;
 

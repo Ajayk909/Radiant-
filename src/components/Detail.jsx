@@ -46,6 +46,15 @@ export default function Detail({ item }) {
   const { data: files } = useData(owned ? `/files?type=${item.type}&id=${item.id}` : null, { maxAge: 60000 });
   const { data: like } = useData(data ? `/similar/${item.type}/${item.id}` : null, { maxAge: 10 * 60 * 1000 });
   useEffect(() => { if (rel) relRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [rel]);
+  // TorBox: start its search in the background as soon as the page opens, so the list is ready (or nearly) when tapped
+  const { data: tbs } = useData('/torbox', { maxAge: 60000 });
+  const relQuery = item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title, relStream = item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies';
+  useEffect(() => {
+    if (!tbs?.connected || !data || !d.title) return;
+    const q = new URLSearchParams({ q: relQuery, stream: relStream, source: 'torbox', tmdbId: item.id, mediaType: item.type, warm: '1' });
+    if (item.type === 'tv' && smart) q.set('place', '1');
+    api(`/releases?${q}`).catch(() => {});
+  }, [tbs?.connected, !!data]); // eslint-disable-line react-hooks/exhaustive-deps
   const me = { id: item.id, type: item.type, title: d.title, poster: d.poster, backdrop: d.backdrop, year: d.year };
   const asked = req === 'done' || [2, 3].includes(d.status), one = files?.length === 1 && files[0];
   const facts = [d.year, d.runtime ? `${Math.floor(d.runtime / 60) ? `${Math.floor(d.runtime / 60)}h ` : ''}${d.runtime % 60}m` : null, d.seasons ? `${d.seasons} season${d.seasons > 1 ? 's' : ''}` : null, d.genres?.slice(0, 3).join(', ')].filter(Boolean);
@@ -78,7 +87,7 @@ export default function Detail({ item }) {
             {d.cast?.length > 0 && <ul className="cast" aria-label="Cast">{d.cast.slice(0, 6).map((c) => <li key={c.name + c.as}>{c.photo ? <img src={c.photo} alt="" loading="lazy" /> : <span>{c.name[0]}</span>}<div><b>{c.name}</b><small>{c.as}</small></div></li>)}</ul>}
           </div>
           {item.type === 'tv' && files?.length > 0 && <Episodes item={me} files={files} />}
-          {rel && <section className="block" ref={relRef}><h2>{rel === 'torbox' ? 'On TorBox' : 'From your indexers'}</h2><Releases key={rel} source={rel} onIndexers={() => setRel('indexers')} query={item.type === 'movie' && d.year ? `${d.title} ${d.year}` : d.title} stream={item.anime ? 'anime' : item.type === 'tv' ? 'tv' : 'movies'} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
+          {rel && <section className="block" ref={relRef}><h2>{rel === 'torbox' ? 'On TorBox' : 'From your indexers'}</h2><Releases key={rel} source={rel} onIndexers={() => setRel('indexers')} query={relQuery} stream={relStream} mediaType={item.type} tmdbId={item.id} smart={smart} /></section>}
           {like?.length > 0 && <section className="block"><h2>More like this</h2><div className="grid">{like.slice(0, 12).map((x) => <Card key={x.id} item={x} />)}</div></section>}
         </div>
       </div>

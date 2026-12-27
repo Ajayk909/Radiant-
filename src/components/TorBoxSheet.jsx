@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowSquareOut, Check, Copy, DownloadSimple, Lightning, Play } from '@phosphor-icons/react';
+import { ArrowSquareOut, Check, ClosedCaptioning, Copy, DownloadSimple, Lightning, Play, SpeakerHigh } from '@phosphor-icons/react';
+import { langName } from '../lib/langs.js';
 import { api, fmtBytes } from '../api.js';
 import { useApp } from '../App.jsx';
 import { appLink, copyText, phone, playlist } from '../lib/vlc.js';
@@ -73,6 +74,13 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
   };
   const toggle = (f) => setPick((p) => { const n = new Set(p); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; });
 
+  // The audio and subtitle tracks of the main video file
+  const [tracks, setTracks] = useState(null);
+  useEffect(() => {
+    const f = it?.ready && it.files.find((x) => x.video);
+    if (!f || tracks) return;
+    api(`/torbox/tracks/${id}/${f.id}`).then(setTracks).catch(() => setTracks({ audio: [], subs: [], read: false }));
+  }, [it?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   // Download button: save as soon as TorBox is ready (all the video files)
   const autoSaved = useRef(false);
   useEffect(() => {
@@ -94,6 +102,14 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
         </div>
       ) : (
         <>
+          {it.ready && (
+            <div className="tb-tracks">
+              {!tracks ? <span className="soft">Reading languages…</span> : !tracks.read && !tracks.subs.length ? <span className="soft">This file doesn&rsquo;t list its languages (common for MP4). VLC shows them when it plays.</span> : <>
+                <span><SpeakerHigh size={15} weight="fill" />{tracks.audio.length ? tracks.audio.map((a, i) => <b key={i}>{langName(a.lang) || 'Unlabelled'}{a.ch ? ` ${a.ch > 2 ? `${a.ch - 1}.1` : a.ch === 2 ? 'stereo' : 'mono'}` : ''}{a.name ? <small> {a.name}</small> : null}</b>) : <b>Unlabelled</b>}</span>
+                <span><ClosedCaptioning size={15} weight="fill" />{tracks.subs.length ? tracks.subs.map((x, i) => <b key={i}>{langName(x.lang) || x.name || 'Unlabelled'}{x.forced ? <small> forced</small> : x.file ? <small> file</small> : null}</b>) : <b>No subtitles</b>}</span>
+              </>}
+            </div>
+          )}
           <ul className="tb-files">
             {(many ? videos : videos.slice(0, 1)).map((f) => (
               <li key={f.id}>
