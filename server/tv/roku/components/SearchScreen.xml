@@ -7,11 +7,16 @@
   <script type="text/brightscript" uri="pkg:/components/common.brs" />
   <script type="text/brightscript" uri="pkg:/components/SearchScreen.brs" />
   <children>
+    <Poster id="amb" width="1920" height="1080" loadWidth="96" loadHeight="54" loadDisplayMode="scaleToZoom" opacity="0" />
+    <Poster uri="pkg:/images/wash.png" width="1920" height="1080" />
+    <Poster id="kbGlass" uri="pkg:/images/glass.9.png" translation="[68, 172]" width="640" height="760" />
     <Label id="heading" text="SEARCH" translation="[96, 80]" />
     <MiniKeyboard id="kb" translation="[96, 200]" />
     <Label id="status" translation="[740, 120]" width="1100" />
-    <MarkupGrid id="grid" translation="[740, 200]" itemComponentName="PosterItem" numColumns="5" numRows="2"
-      itemSize="[190, 285]" itemSpacing="[28, 92]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <Group id="gridBox">
+      <MarkupGrid id="grid" translation="[740, 200]" itemComponentName="PosterItem" numColumns="5" numRows="2"
+        itemSize="[190, 285]" itemSpacing="[28, 92]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    </Group>
     <Timer id="wait" duration="0.6" />
   </children>
 </component>

@@ -15,12 +15,10 @@
     <Poster id="bg" uri="pkg:/images/bg.jpg" width="1920" height="1080" />
     <Group id="stack" />
     <Group id="toastBox" visible="false" opacity="0">
-      <Poster id="toastBg" uri="pkg:/images/panel.9.png" height="88" />
+      <Poster id="toastBg" uri="pkg:/images/chip.9.png" height="88" />
       <Label id="toastText" height="88" vertAlign="center" horizAlign="center" />
     </Group>
-    <Animation id="toastIn" duration="0.25" easeFunction="outCubic">
-      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="toastBox.opacity" />
-    </Animation>
+    <Timer id="settle" duration="0.6" />
     <Timer id="toastTimer" duration="4" />
   </children>
 </component>

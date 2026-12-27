@@ -19,19 +19,20 @@
         <Label id="cast" width="1100" wrap="true" maxLines="1" />
         <Label id="status" />
       </LayoutGroup>
+      <Group id="shelf" clippingRect="[0, 752, 1920, 1408]">
+        <Poster id="soft" width="1920" height="1560" loadWidth="96" loadHeight="54" loadDisplayMode="scaleToZoom" />
+        <Poster uri="pkg:/images/frost.png" width="1920" height="1408" translation="[0, 752]" />
+        <Rectangle width="1920" height="2" translation="[0, 752]" color="0xFFFFFF33" />
+      </Group>
       <Group id="buttons" translation="[96, 790]" />
       <Label id="moreTitle" text="MORE LIKE THIS" translation="[96, 940]" visible="false" />
-      <RowList id="similar" translation="[96, 1000]" itemComponentName="PosterItem"
-        itemSize="[1824, 330]" rowItemSize="[[170, 255]]" rowItemSpacing="[[28, 0]]" numRows="1" showRowLabel="[false]"
+      <RowList id="similar" translation="[0, 1000]" focusXOffset="[96]" itemComponentName="PosterItem"
+        itemSize="[1920, 330]" rowItemSize="[[170, 255]]" rowItemSpacing="[[28, 0]]" numRows="1" showRowLabel="[false]"
         rowFocusAnimationStyle="floatingFocus" drawFocusFeedback="false" />
     </Group>
     <Animation id="bdIn" duration="1.0" easeFunction="outCubic">
       <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="bd.opacity" />
       <Vector2DFieldInterpolator key="[0, 1]" keyValue="[[1.06, 1.06], [1.0, 1.0]]" fieldToInterp="bd.scale" />
-    </Animation>
-    <Animation id="pageIn" duration="0.5" easeFunction="outCubic">
-      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="page.opacity" />
-      <Vector2DFieldInterpolator key="[0, 1]" keyValue="[[0, 24], [0, 0]]" fieldToInterp="page.translation" />
     </Animation>
     <Animation id="slide" duration="0.45" easeFunction="inOutCubic">
       <Vector2DFieldInterpolator id="slideTo" key="[0, 1]" keyValue="[[0, 0], [0, -470]]" fieldToInterp="page.translation" />

@@ -7,9 +7,10 @@
   <script type="text/brightscript" uri="pkg:/components/common.brs" />
   <script type="text/brightscript" uri="pkg:/components/OfflineScreen.brs" />
   <children>
+    <Poster uri="pkg:/images/glass.9.png" translation="[360, 130]" width="1200" height="720" />
     <Poster uri="pkg:/images/logo.png" width="120" height="120" translation="[900, 200]" />
     <Label id="title" width="1920" horizAlign="center" translation="[0, 370]" text="CAN'T REACH RADIANT" />
-    <Label id="body" width="1300" horizAlign="center" wrap="true" translation="[310, 480]" />
+    <Label id="body" width="1040" horizAlign="center" wrap="true" translation="[440, 480]" />
     <Group id="btns" translation="[0, 720]" />
     <Timer id="again" duration="15" repeat="true" />
   </children>

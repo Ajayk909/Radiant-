@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- Radiant's own player controls: a progress bar, Play/Pause, Audio, Subtitles, Quality, Skip intro.
+<!-- Radiant's own player: a glass control bar with timeline, back/forward 10s, play/pause, audio, subtitles,
+     quality, start over, next episode and skip intro.
      Library files play as they are when the TV can (Jellyfin converts only if it can't); TorBox plays directly. -->
 <component name="PlayerScreen" extends="Group">
   <interface>
@@ -9,48 +10,63 @@
   <script type="text/brightscript" uri="pkg:/components/PlayerScreen.brs" />
   <children>
     <Rectangle width="1920" height="1080" color="0x000000FF" />
+    <!-- holds the remote while the controls are in use (a menu must give it back completely) -->
+    <Group id="hold" focusable="true" />
     <Video id="video" width="1920" height="1080" enableUI="false" notificationInterval="1" />
     <Group id="wait">
       <Poster uri="pkg:/images/logo.png" width="96" height="96" translation="[912, 400]" />
-      <Label id="waitTitle" width="1920" horizAlign="center" translation="[0, 530]" />
-      <Label id="waitText" width="1920" horizAlign="center" translation="[0, 610]" />
+      <Label id="waitTitle" width="1600" horizAlign="center" translation="[160, 530]" />
+      <Label id="waitText" width="1600" horizAlign="center" wrap="true" maxLines="3" translation="[160, 610]" />
     </Group>
-    <Label id="buffering" width="1920" horizAlign="center" translation="[0, 500]" visible="false" text="Buffering…" />
+    <Group id="buffering" visible="false">
+      <Poster uri="pkg:/images/chip.9.png" width="280" height="84" translation="[820, 390]" />
+      <Label id="bufText" width="280" height="84" translation="[820, 390]" horizAlign="center" vertAlign="center" text="Loading…" />
+    </Group>
 
     <Group id="osd" visible="false" opacity="0">
       <Poster uri="pkg:/images/shade_top.png" width="1920" height="300" />
       <Poster uri="pkg:/images/shade_bottom.png" width="1920" height="420" translation="[0, 660]" />
-      <Label id="osdTitle" translation="[96, 64]" width="1500" />
-      <Label id="osdSub" translation="[96, 140]" width="1500" />
-      <Label id="clock" translation="[1524, 70]" width="300" horizAlign="right" />
-      <Rectangle id="track" translation="[96, 880]" width="1728" height="8" color="0xFFFFFF40" />
-      <Rectangle id="fill" translation="[96, 880]" width="0" height="8" color="0xFFFFFFFF" />
-      <Rectangle id="knob" translation="[90, 872]" width="24" height="24" color="0xFFFFFFFF" />
-      <Label id="scrub" translation="[0, 816]" width="200" horizAlign="center" />
-      <Label id="tNow" translation="[96, 904]" />
-      <Label id="tLeft" translation="[1524, 904]" width="300" horizAlign="right" />
-      <Group id="btns" translation="[96, 966]" />
+      <Label id="osdTitle" translation="[96, 58]" width="1400" />
+      <Label id="osdSub" translation="[96, 134]" width="1400" />
+      <Label id="clock" translation="[1524, 66]" width="300" horizAlign="right" />
+      <Group id="dock">
+        <Poster uri="pkg:/images/glass_dock.9.png" width="1792" height="304" translation="[64, 750]" />
+        <Label id="tNow" translation="[112, 806]" width="170" />
+        <Label id="tLeft" translation="[1638, 806]" width="170" horizAlign="right" />
+        <Poster id="track" uri="pkg:/images/bar.9.png" translation="[300, 816]" width="1320" height="10" opacity="0.28" />
+        <Poster id="fill" uri="pkg:/images/bar.9.png" translation="[300, 816]" width="10" height="10" />
+        <Poster id="knob" uri="pkg:/images/knob.png" width="36" height="36" />
+        <Group id="scrubBox" visible="false">
+          <Poster uri="pkg:/images/chip.9.png" width="180" height="72" />
+          <Label id="scrub" width="180" height="72" horizAlign="center" vertAlign="center" />
+        </Group>
+        <Group id="btns" />
+        <Group id="caps" />
+      </Group>
+    </Group>
+
+    <!-- What just happened, in the middle: -10s, +10s, pause -->
+    <Group id="flash" visible="false" opacity="0" translation="[840, 340]">
+      <Poster uri="pkg:/images/circle_glass.png" width="240" height="240" />
+      <Poster id="flashIcon" width="84" height="84" translation="[78, 52]" />
+      <Label id="flashText" width="240" horizAlign="center" translation="[0, 148]" />
     </Group>
     <Group id="pill" visible="false" />
-    <Group id="hint" visible="false" opacity="0" translation="[96, 70]">
-      <Poster uri="pkg:/images/panel.9.png" width="620" height="64" />
-      <Label id="hintText" width="620" height="64" horizAlign="center" vertAlign="center" />
+    <Group id="hint" visible="false" opacity="0">
+      <Poster uri="pkg:/images/chip.9.png" width="680" height="76" translation="[620, 200]" />
+      <Label id="hintText" width="680" height="76" translation="[620, 200]" horizAlign="center" vertAlign="center" />
     </Group>
-    <Group id="menu" visible="false">
-      <Poster uri="pkg:/images/panel.9.png" width="1728" height="410" translation="[96, 440]" />
-      <Group id="cols" translation="[150, 480]" />
-      <Label id="menuHint" translation="[150, 800]" />
-    </Group>
-    <Animation id="osdIn" duration="0.25" easeFunction="outCubic">
-      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="osd.opacity" />
-    </Animation>
+    <DropMenu id="drop" visible="false" />
+
     <Animation id="hintIn" duration="0.3" easeFunction="outCubic">
       <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="hint.opacity" />
     </Animation>
     <Timer id="tick" duration="15" repeat="true" />
     <Timer id="retry" duration="5" />
     <Timer id="hintTimer" duration="4" />
-    <Timer id="idle" duration="5" />
-    <Timer id="seekWait" duration="0.8" />
+    <Timer id="idle" duration="8" />
+    <Timer id="seekWait" duration="0.6" />
+    <Timer id="flashTimer" duration="0.8" />
+    <Timer id="gone" duration="0.35" />
   </children>
 </component>

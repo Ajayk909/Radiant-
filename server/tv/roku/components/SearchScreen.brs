@@ -8,8 +8,15 @@ sub init()
     m.status.color = k.ink2
     m.kb = m.top.findNode("kb")
     m.kb.observeField("text", "onType")
+    m.kb.keyColor = "0xFFFFFFFF"
+    m.kb.focusedKeyColor = Ink().dark
+    m.kb.focusBitmapUri = "pkg:/images/key_focus.9.png"
+    m.gridBox = m.top.findNode("gridBox")
+    m.amb = m.top.findNode("amb")
+    m.amb.observeField("loadStatus", "onAmb")
     m.grid = m.top.findNode("grid")
     m.grid.observeField("itemSelected", "onPick")
+    m.grid.observeField("itemFocused", "onGridFocus")
     m.wait = m.top.findNode("wait")
     m.wait.observeField("fire", "search")
     m.zone = "kb"
@@ -84,6 +91,10 @@ sub onResults(ev as object)
         end if
     end for
     m.grid.content = root
+    if n > 0 then
+        Rise(m.gridBox, [0, 0], 40)
+        light(root.getChild(0))
+    end if
     if r.tag <> "" then
         if n = 0 then
             m.status.text = "Nothing found for “" + r.tag + "”"
@@ -91,6 +102,27 @@ sub onResults(ev as object)
             m.status.text = UCase(n.toStr() + " results for “" + r.tag + "”")
         end if
     end if
+end sub
+
+' The room takes the colours of the title you're on
+sub light(c as object)
+    if c = invalid then return
+    it = c.raw
+    art = AnyStr(it.backdrop)
+    if art = "" then art = AnyStr(it.poster)
+    art = SoftUrl(art)
+    if art <> "" and art <> AnyStr(m.amb.uri) then
+        m.amb.opacity = 0
+        m.amb.uri = art
+    end if
+end sub
+
+sub onAmb()
+    if m.amb.loadStatus = "ready" then Glide(m.amb, "opacity", 1.0, 0.6)
+end sub
+
+sub onGridFocus()
+    if m.grid.content <> invalid then light(m.grid.content.getChild(m.grid.itemFocused))
 end sub
 
 sub onPick()

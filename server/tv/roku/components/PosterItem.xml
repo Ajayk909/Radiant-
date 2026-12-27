@@ -13,6 +13,7 @@
   <script type="text/brightscript" uri="pkg:/components/PosterItem.brs" />
   <children>
     <Group id="card">
+      <Poster id="shadow" uri="pkg:/images/shadow.9.png" opacity="0" />
       <Rectangle id="ph" color="0xFFFFFF14" />
       <Label id="phText" horizAlign="center" vertAlign="center" wrap="true" maxLines="4" />
       <Poster id="art" loadDisplayMode="scaleToZoom" />

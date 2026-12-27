@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A glass drop-down: choices with a highlight that glides between them. Up/Down move, OK picks, Back closes. -->
+<component name="DropMenu" extends="Group">
+  <interface>
+    <field id="setup" type="assocarray" onChange="onSetup" />
+    <field id="picked" type="integer" alwaysNotify="true" />
+    <field id="closed" type="boolean" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/DropMenu.brs" />
+  <children>
+    <Group id="box">
+      <Poster id="shadow" uri="pkg:/images/shadow.9.png" />
+      <Poster id="panel" uri="pkg:/images/glass_deep.9.png" />
+      <Label id="title" translation="[36, 24]" />
+      <Poster id="sel" uri="pkg:/images/sel.9.png" height="64" />
+      <Group id="rows" />
+    </Group>
+  </children>
+</component>

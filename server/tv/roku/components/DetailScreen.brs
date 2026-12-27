@@ -31,6 +31,7 @@ sub init()
     m.zone = "buttons"
     m.files = invalid
     m.place = 0
+    m.sig = ""
     m.top.observeField("focusedChild", "onFocusChange")
 end sub
 
@@ -43,8 +44,16 @@ sub onData()
     m.genres.visible = false
     m.cast.visible = false
     m.status.text = "Checking your library…"
-    if it.backdrop <> invalid then m.bd.uri = it.backdrop
-    m.top.findNode("pageIn").control = "start"
+    if it.backdrop <> invalid then setArt(it.backdrop)
+    ' Everything arrives one after another
+    i = 0
+    for each id in ["kicker", "title", "genres", "overview", "cast", "status"]
+        n = m.top.findNode(id)
+        n.opacity = 0
+        Glide(n, "opacity", 1.0, 0.45, 0.14 + i * 0.07)
+        i = i + 1
+    end for
+    Rise(m.buttons, [96, 790], 36, 0.3)
     if it.id <> invalid and it.type <> invalid then
         Api("GET", "/details/" + AnyStr(it.type) + "/" + AnyStr(it.id), invalid, "onDetails")
         Api("GET", "/similar/" + AnyStr(it.type) + "/" + AnyStr(it.id), invalid, "onSimilarList")
@@ -92,8 +101,14 @@ sub onDetails(ev as object)
         m.cast.text = "With " + Join(names, ", ")
         m.cast.visible = true
     end if
-    if d.backdrop <> invalid and AnyStr(m.bd.uri) = "" then m.bd.uri = d.backdrop
-    if d.backdrop <> invalid and m.item.backdrop = invalid then m.bd.uri = d.backdrop
+    if d.backdrop <> invalid and m.item.backdrop = invalid then setArt(d.backdrop)
+end sub
+
+' The picture, plus the soft copy behind the frosted shelf
+sub setArt(uri as string)
+    m.bd.uri = uri
+    soft = SoftUrl(uri)
+    m.top.findNode("soft").uri = soft
 end sub
 
 sub onBd()
@@ -157,33 +172,44 @@ end sub
 sub render()
     keep = ""
     if m.btns.count() > 0 then keep = m.btns[m.at].id
-    while m.buttons.getChildCount() > 0
-        m.buttons.removeChildIndex(0)
-    end while
-    m.btns = []
     isTv = Is(m.item.type, "tv")
+    want = []
     if m.files <> invalid and m.files.count() > 0 then
         what = ""
         if isTv then what = " " + Left(AnyStr(m.target.label), 6)
         if m.place > 60 then
-            m.btns.push(NewButton("Resume" + what, "resume"))
-            if not isTv then m.btns.push(NewButton("Play from start", "start"))
+            want.push(["Resume" + what, "resume", "play"])
+            if not isTv then want.push(["Play from start", "start", "restart"])
         else
-            m.btns.push(NewButton("Play" + what, "start"))
+            want.push(["Play" + what, "start", "play"])
         end if
-        if isTv then m.btns.push(NewButton("Episodes (" + m.files.count().toStr() + ")", "episodes"))
+        if isTv then want.push(["Episodes (" + m.files.count().toStr() + ")", "episodes", "episodes"])
     end if
-    if m.global.torbox then m.btns.push(NewButton("Stream from TorBox", "torbox"))
-    x = 0
-    for each b in m.btns
-        b.translation = [x, 0]
-        x = x + b.w + 22
-        m.buttons.appendChild(b)
+    if m.global.torbox then want.push(["Stream from TorBox", "torbox", "bolt"])
+    sig = ""
+    for each w in want
+        sig = sig + w[0] + "|"
     end for
-    m.at = 0
-    for i = 0 to m.btns.count() - 1
-        if m.btns[i].id = keep then m.at = i
-    end for
+    ' Coming back to this page with the same buttons: leave them as they are, or the lit one blinks
+    if sig <> m.sig then
+        m.sig = sig
+        while m.buttons.getChildCount() > 0
+            m.buttons.removeChildIndex(0)
+        end while
+        m.btns = []
+        x = 0
+        for each w in want
+            b = NewButton(w[0], w[1], w[2])
+            m.btns.push(b)
+            b.translation = [x, 0]
+            x = x + b.w + 22
+            m.buttons.appendChild(b)
+        end for
+        m.at = 0
+        for i = 0 to m.btns.count() - 1
+            if m.btns[i].id = keep then m.at = i
+        end for
+    end if
     if m.files <> invalid and m.files.count() > 0 then
         s = "In your library"
         q = AnyStr(m.target.quality)

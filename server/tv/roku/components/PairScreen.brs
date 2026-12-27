@@ -83,7 +83,7 @@ sub showCode(code as string)
         g = m.codeRow.createChild("Group")
         g.translation = [x + (i - 1) * (w + gap), 0]
         bg = g.createChild("Poster")
-        bg.uri = "pkg:/images/panel.9.png"
+        bg.uri = "pkg:/images/glass.9.png"
         bg.width = w
         bg.height = 168
         l = g.createChild("Label")
@@ -94,6 +94,8 @@ sub showCode(code as string)
         l.horizAlign = "center"
         l.vertAlign = "center"
         l.text = Mid(code, i, 1)
+        ' the tiles drop in one by one
+        Rise(g, [x + (i - 1) * (w + gap), 0], 34, 0.06 * i)
     end for
 end sub
 

@@ -176,51 +176,208 @@ function ExtOf(name as string) as string
     return Mid(n, i + 1)
 end function
 
-'' A pill button: white when focused, glass when not. Both looks are drawn and faded, so the change always shows.
-function NewButton(text as string, id as string) as object
+' ---- Motion ----
+' Every animated node needs a name of its own
+function NewId() as string
+    ' Unique across the whole app: an animation finds its node by name, and two screens must not share one
+    if m.idBase = invalid then
+        m.idBase = "rx" + (Rnd(999999999)).toStr() + "_"
+        m.ids = 0
+    end if
+    m.ids = m.ids + 1
+    return m.idBase + m.ids.toStr()
+end function
+
+' Glide one field of a node (opacity, translation, scale) from where it is now to target
+sub Glide(node as object, field as string, target as dynamic, dur = 0.25 as float, delay = 0.0 as float, ease = "outCubic" as string)
+    if node.id = "" then node.id = NewId()
+    if m.glides = invalid then m.glides = {}
+    key = node.id + "." + field
+    a = m.glides[key]
+    if a = invalid then
+        if m.glides.count() > 160 then GlideClear()
+        a = m.top.createChild("Animation")
+        kind = "FloatFieldInterpolator"
+        if type(target) = "roArray" then kind = "Vector2DFieldInterpolator"
+        p = a.createChild(kind)
+        p.key = [0.0, 1.0]
+        p.fieldToInterp = key
+        m.glides[key] = a
+    end if
+    a.control = "stop"
+    a.getChild(0).keyValue = [node.getField(field), target]
+    a.duration = dur
+    a.delay = delay
+    a.easeFunction = ease
+    a.control = "start"
+end sub
+
+sub GlideClear()
+    for each key in m.glides
+        a = m.glides[key]
+        a.control = "finish"
+        m.top.removeChild(a)
+    end for
+    m.glides = {}
+end sub
+
+' Fade in while rising into place
+sub Rise(node as object, rest as object, dist = 28 as float, delay = 0.0 as float, dur = 0.42 as float)
+    node.opacity = 0
+    node.translation = [rest[0], rest[1] + dist]
+    Glide(node, "opacity", 1.0, dur, delay)
+    Glide(node, "translation", rest, dur, delay, "outQuart")
+end sub
+
+' A picture for blurred backgrounds: a small file is enough, it gets loaded tiny and stretched
+function SoftUrl(u as dynamic) as string
+    s = AnyStr(u)
+    mark = "image.tmdb.org/t/p/"
+    i = Instr(1, s, mark)
+    if i > 0 then
+        j = i + Len(mark)
+        slash = Instr(j, s, "/")
+        if slash > 0 then s = Left(s, j - 1) + "w300" + Mid(s, slash)
+    end if
+    return s
+end function
+
+' ---- Glass buttons ----
+' A pill: see-through glass, solid white with a glow when it's the one you're on.
+' Parts are reached by position, never findNode: on a real Roku findNode searches the whole screen
+' and hands back the first button's parts.
+'   button: [0] glow  [1] body: [0] glass  [1] white  [2] text  [3] icon  [4] arrow
+function NewButton(text as string, id as string, icon = "" as string, trail = "" as string, bare = false as boolean) as object
     g = CreateObject("roSGNode", "Group")
     g.id = id
-    off = g.createChild("Poster")
-    off.id = "bgOff"
+    g.addFields({ w: 0.0, icon: icon, trail: trail, bare: bare })
+    glow = g.createChild("Poster")
+    glow.id = NewId()
+    glow.uri = "pkg:/images/glow.9.png"
+    glow.opacity = 0
+    body = g.createChild("Group")
+    body.id = NewId()
+    off = body.createChild("Poster")
+    off.id = NewId()
     off.uri = "pkg:/images/pill_off.9.png"
-    onp = g.createChild("Poster")
-    onp.id = "bgOn"
+    if bare then off.opacity = 0
+    onp = body.createChild("Poster")
+    onp.id = NewId()
     onp.uri = "pkg:/images/pill_on.9.png"
     onp.opacity = 0
-    l = g.createChild("Label")
-    l.id = "label"
-    l.font = Font("SemiBold", 30)
+    l = body.createChild("Label")
+    l.font = Font("SemiBold", 29)
     l.color = Ink().ink
-    l.text = text
     l.height = 76
     l.vertAlign = "center"
-    w = l.localBoundingRect().width + 84
-    if w < 170 then w = 170
-    l.width = w
-    l.horizAlign = "center"
-    off.width = w
-    off.height = 76
-    onp.width = w
-    onp.height = 76
-    g.scaleRotateCenter = [w / 2, 38]
-    g.addFields({ w: w })
+    for each name in [icon, trail]
+        p = body.createChild("Poster")
+        p.width = 32
+        p.height = 32
+        if name <> "" then p.uri = "pkg:/images/i_" + name + ".png" else p.visible = false
+    end for
+    SetButtonText(g, text)
     return g
 end function
 
-sub ButtonFocus(b as object, on as boolean)
-    ' By position, never findNode: on a real Roku findNode searches the whole screen and hands back the FIRST
-    ' button's parts, so every button was recolouring the first one. (NewButton adds: glass, white, text.)
-    bgOff = b.getChild(0)
-    bgOn = b.getChild(1)
-    l = b.getChild(2)
+' A round glass button with one icon (the player's controls)
+function NewRound(id as string, icon as string, size as integer) as object
+    g = CreateObject("roSGNode", "Group")
+    g.id = id
+    g.addFields({ w: size, icon: icon, trail: "", bare: false })
+    glow = g.createChild("Poster")
+    glow.id = NewId()
+    glow.uri = "pkg:/images/glow_round.png"
+    glow.translation = [-30, -30]
+    glow.width = size + 60
+    glow.height = size + 60
+    glow.opacity = 0
+    body = g.createChild("Group")
+    body.id = NewId()
+    for each name in ["circle_off", "circle_on"]
+        p = body.createChild("Poster")
+        p.id = NewId()
+        p.uri = "pkg:/images/" + name + ".png"
+        p.width = size
+        p.height = size
+        if name = "circle_on" then p.opacity = 0
+    end for
+    body.createChild("Label")
+    pic = Int(size * 0.5)
+    ic = body.createChild("Poster")
+    ic.uri = "pkg:/images/i_" + icon + ".png"
+    ic.width = pic
+    ic.height = pic
+    ic.translation = [(size - pic) / 2, (size - pic) / 2]
+    none = body.createChild("Poster")
+    none.visible = false
+    return g
+end function
+
+sub SetButtonText(b as object, text as string)
+    body = b.getChild(1)
+    l = body.getChild(2)
+    l.width = 0
+    l.text = text
+    tw = l.localBoundingRect().width + 4
+    inner = tw
+    if b.icon <> "" then inner = inner + 44
+    if b.trail <> "" then inner = inner + 40
+    w = inner + 72
+    if w < 150 then w = 150
+    x = (w - inner) / 2
+    if b.icon <> "" then
+        body.getChild(3).translation = [x, 22]
+        x = x + 44
+    end if
+    l.translation = [x, 0]
+    l.width = tw
+    if b.trail <> "" then body.getChild(4).translation = [x + tw + 8, 23]
+    body.getChild(0).width = w
+    body.getChild(0).height = 76
+    body.getChild(1).width = w
+    body.getChild(1).height = 76
+    glow = b.getChild(0)
+    glow.translation = [-30, -30]
+    glow.width = w + 60
+    glow.height = 136
+    b.w = w
+end sub
+
+sub ButtonFocus(b as object, on as boolean, instant = false as boolean)
+    glow = b.getChild(0)
+    body = b.getChild(1)
+    off = body.getChild(0)
+    onp = body.getChild(1)
+    l = body.getChild(2)
+    glowTo = 0.0
+    onTo = 0.0
+    offTo = 1.0
+    if b.bare then offTo = 0.0
+    lift = [0.0, 0.0]
+    color = Ink().ink
+    tint = "0xFFFFFFFF"
     if on then
-        bgOn.opacity = 1
-        bgOff.opacity = 0
-        l.color = Ink().dark
+        glowTo = 1.0
+        onTo = 1.0
+        offTo = 0.0
+        lift = [0.0, -4.0]
+        color = Ink().dark
+        tint = Ink().dark
+    end if
+    l.color = color
+    body.getChild(3).blendColor = tint
+    body.getChild(4).blendColor = tint
+    if instant or b.getParent() = invalid then
+        glow.opacity = glowTo
+        onp.opacity = onTo
+        off.opacity = offTo
+        body.translation = lift
     else
-        bgOn.opacity = 0
-        bgOff.opacity = 1
-        l.color = Ink().ink
+        Glide(glow, "opacity", glowTo, 0.22)
+        Glide(onp, "opacity", onTo, 0.16)
+        Glide(off, "opacity", offTo, 0.16)
+        Glide(body, "translation", lift, 0.22, 0.0, "outQuart")
     end if
 end sub
 

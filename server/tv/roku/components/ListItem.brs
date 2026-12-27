@@ -57,5 +57,16 @@ sub onFocus()
     f = m.top.focusPercent
     if not m.top.listHasFocus then f = 0
     m.bgOn.opacity = f
-    m.bgOff.opacity = 0.55 * (1 - f)
+    m.bgOff.opacity = 1 - f
+    ' Dark type on the white row
+    k = Ink()
+    if f > 0.5 then
+        m.name.color = k.dark
+        m.detail.color = "0x0E0B18B0"
+        m.badge.color = "0x6A4DF0FF"
+    else
+        m.name.color = k.ink
+        m.detail.color = k.ink3
+        m.badge.color = k.bolt
+    end if
 end sub

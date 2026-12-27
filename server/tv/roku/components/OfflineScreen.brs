@@ -5,7 +5,7 @@ sub init()
     m.body = m.top.findNode("body")
     m.body.font = Font("Medium", 32)
     m.body.color = Ink().ink2
-    m.btn = NewButton("Try again", "retry")
+    m.btn = NewButton("Try again", "retry", "restart")
     m.btn.translation = [(1920 - m.btn.w) / 2, 0]
     m.top.findNode("btns").appendChild(m.btn)
     ButtonFocus(m.btn, true)

@@ -5,6 +5,8 @@ sub init()
     m.bdA.observeField("loadStatus", "onBackdropLoaded")
     m.bdB.observeField("loadStatus", "onBackdropLoaded")
     m.front = invalid
+    m.soft = m.top.findNode("soft")
+    m.soft.observeField("loadStatus", "onSoft")
     m.wantUri = ""
     m.bdCache = {}
 
@@ -34,15 +36,19 @@ sub init()
 
     ' Search and Sign out, top right
     m.nav = m.top.findNode("nav")
-    m.navBtns = [NewButton("Search", "search"), NewButton("Sign out", "signout")]
-    x = 1824
+    m.navBtns = [NewButton("Search", "search", "search", "", true), NewButton("Sign out", "signout", "signout", "", true)]
+    x = 1812
     for i = m.navBtns.count() - 1 to 0 step -1
         b = m.navBtns[i]
         x = x - b.w
         b.translation = [x, 46]
-        x = x - 20
         m.nav.appendChild(b)
+        x = x - 8
     end for
+    ' One glass capsule holds them both
+    navBg = m.top.findNode("navBg")
+    navBg.translation = [x - 4, 34]
+    navBg.width = 1824 - x + 4
     m.navAt = 0
     m.inNav = false
 
@@ -132,6 +138,7 @@ sub build()
     end if
     m.rows.content = content
     m.rows.setFocus(true)
+    Rise(m.top.findNode("rowsClip"), [0, 590], 70, 0.1, 0.55)
     first = content.getChild(0).getChild(0)
     if first <> invalid then setHero(first.raw, m.kickers[0])
 end sub
@@ -228,7 +235,15 @@ sub showBackdrop(uri as string)
     if m.front <> invalid and m.front.isSameNode(m.bdA) then nxt = m.bdB
     nxt.opacity = 0
     nxt.uri = uri
+    m.soft.uri = SoftUrl(uri)
     if nxt.loadStatus = "ready" then crossfade(nxt)
+end sub
+
+sub onSoft()
+    if m.soft.loadStatus = "ready" then
+        m.soft.opacity = 0.35
+        Glide(m.soft, "opacity", 1.0, 0.7)
+    end if
 end sub
 
 sub onBackdropLoaded(ev as object)

@@ -14,6 +14,7 @@
 
     <Poster uri="pkg:/images/logo.png" width="64" height="64" translation="[96, 52]" />
     <Label id="brand" text="RADIANT" translation="[178, 64]" />
+    <Poster id="navBg" uri="pkg:/images/pill_off.9.png" height="100" />
     <Group id="nav" />
 
     <LayoutGroup id="hero" translation="[96, 170]" itemSpacings="[14, 16, 16]">
@@ -23,12 +24,20 @@
       <Label id="overview" width="980" wrap="true" maxLines="2" lineSpacing="4" />
     </LayoutGroup>
 
+    <!-- Frosted shelf under the rows: the same artwork, gone soft behind glass -->
+    <Group id="shelf" clippingRect="[0, 548, 1920, 532]">
+      <Poster id="soft" width="1920" height="1080" loadWidth="96" loadHeight="54" loadDisplayMode="scaleToZoom" opacity="0" />
+      <Poster uri="pkg:/images/frost.png" width="1920" height="532" translation="[0, 548]" />
+      <Rectangle width="1920" height="2" translation="[0, 548]" color="0xFFFFFF33" />
+    </Group>
+
     <Label id="loading" width="1920" horizAlign="center" translation="[0, 760]" text="Loading your Radiant…" />
     <Group id="rowsClip" translation="[0, 590]" clippingRect="[0, -40, 1920, 530]">
-      <RowList id="rows" translation="[96, 0]"
+      <!-- full width, with the first poster set in: a focused poster grows without being cut -->
+      <RowList id="rows" translation="[0, 0]" focusXOffset="[96]"
         itemComponentName="PosterItem"
-        itemSize="[1824, 410]" rowItemSize="[[200, 300]]" rowItemSpacing="[[30, 0]]" itemSpacing="[0, 0]"
-        numRows="3" showRowLabel="[true]" rowLabelOffset="[[0, 16]]"
+        itemSize="[1920, 410]" rowItemSize="[[200, 300]]" rowItemSpacing="[[30, 0]]" itemSpacing="[0, 0]"
+        numRows="3" showRowLabel="[true]" rowLabelOffset="[[96, 16]]"
         rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocus" drawFocusFeedback="false" />
     </Group>
 

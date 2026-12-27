@@ -1,5 +1,6 @@
 sub init()
     m.card = m.top.findNode("card")
+    m.shadow = m.top.findNode("shadow")
     m.art = m.top.findNode("art")
     m.ph = m.top.findNode("ph")
     m.phText = m.top.findNode("phText")
@@ -18,6 +19,9 @@ sub onSize()
     w = m.top.width
     h = m.top.height
     if w = 0 or h = 0 then return
+    m.shadow.width = w + 80
+    m.shadow.height = h + 80
+    m.shadow.translation = [-40, -40]
     m.ph.width = w
     m.ph.height = h
     m.phText.width = w - 24
@@ -66,7 +70,8 @@ end sub
 sub onFocus()
     f = m.top.focusPercent
     if not (m.top.rowListHasFocus or m.top.gridHasFocus) then f = 0
-    s = 1 + 0.08 * f
+    s = 1 + 0.1 * f
+    m.shadow.opacity = f
     m.card.scale = [s, s]
     m.ring.opacity = f
     m.name.opacity = f

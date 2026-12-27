@@ -23,15 +23,33 @@ sub init()
     m.fL = "All"
     m.fAt = 0
     m.zone = "list"
+    m.sig = ""
+    m.fBtns = invalid
+    m.filters = m.top.findNode("filters")
+    m.listBox = m.top.findNode("listBox")
+    m.bd = m.top.findNode("bd")
+    m.bd.observeField("loadStatus", "onBd")
+    m.drop = m.top.findNode("drop")
+    m.drop.observeField("picked", "onFilterPicked")
+    m.drop.observeField("closed", "onFilterClosed")
     m.all = []
     m.more = false
     m.top.observeField("focusedChild", "onFocusChange")
 end sub
 
 sub onFocusChange()
-    if m.top.hasFocus() then
-        if m.zone = "list" then m.list.setFocus(true) else m.hold.setFocus(true)
+    if not m.top.hasFocus() then return
+    if m.zone = "drop" then
+        m.drop.setFocus(true)
+    else if m.zone = "filters" then
+        m.hold.setFocus(true)
+    else
+        m.list.setFocus(true)
     end if
+end sub
+
+sub onBd()
+    if m.bd.loadStatus = "ready" then Glide(m.bd, "opacity", 1.0, 0.8)
 end sub
 
 sub onData()
@@ -39,10 +57,13 @@ sub onData()
     m.item = d.item
     m.mode = d.mode
     it = m.item
-    if it.backdrop <> invalid then m.top.findNode("bd").uri = it.backdrop
+    art = AnyStr(it.backdrop)
+    if art = "" then art = AnyStr(it.poster)
+    if art <> "" then m.bd.uri = SoftUrl(art)
     if it.poster <> invalid then m.top.findNode("poster").uri = it.poster
     m.posterName.text = AnyStr(it.title)
     m.heading.text = UCase(AnyStr(it.title))
+    Rise(m.top.findNode("side"), [0, 0], 30, 0.0)
     if m.mode = "episodes" then
         m.kicker.text = "EPISODES"
         showEpisodes(d.files, AnyStr(d.current))
@@ -72,6 +93,7 @@ sub showEpisodes(files as object, current as string)
     end for
     m.list.content = root
     m.list.jumpToItem = focus
+    Rise(m.listBox, [0, 0], 44, 0.08)
     m.status.text = files.count().toStr() + " episodes in your library"
 end sub
 
@@ -112,30 +134,52 @@ sub onReleases(ev as object)
 end sub
 
 ' ---- Quality and language filters ----
-sub applyFilters()
-    keep = m.list.itemFocused
-    shown = []
+function filtered(wantQ as string, wantL as string) as object
+    out = []
     for each x in m.all
-        name = AnyStr(x.title)
-        okQ = (m.fQ = "All") or (QualityOf(name) = m.fQ)
-        okL = (m.fL = "All")
+        okQ = (wantQ = "All") or (x.qual = wantQ)
+        okL = (wantL = "All")
         if not okL then
-            for each l in langsOf(name)
-                if l = m.fL then okL = true
+            for each l in x.langs
+                if l = wantL then okL = true
             end for
         end if
-        if okQ and okL then shown.push(x)
+        if okQ and okL then out.push(x)
+    end for
+    return out
+end function
+
+sub applyFilters()
+    shown = filtered(m.fQ, m.fL)
+    sig = shown.count().toStr() + ":"
+    for each x in shown
+        sig = sig + AnyStr(x.title) + AnyStr(x.size) + ";"
     end for
     m.releases = shown
-    root = CreateObject("roSGNode", "ContentNode")
-    for each x in shown
-        c = root.createChild("ContentNode")
-        c.title = AnyStr(x.title)
-        c.description = Join([QualityOf(AnyStr(x.title)), Join(langsOf(AnyStr(x.title)), " / "), Bytes(x.size)], "  ·  ")
-        c.addFields({ badge: "TORBOX" })
-    end for
-    m.list.content = root
-    if keep > 0 and keep < shown.count() then m.list.jumpToItem = keep
+    ' Only rebuild the rows when they really changed, so nothing flickers while TorBox is still looking
+    if sig <> m.sig then
+        fresh = (m.sig = "")
+        m.sig = sig
+        keep = m.list.itemFocused
+        root = CreateObject("roSGNode", "ContentNode")
+        for each x in shown
+            c = root.createChild("ContentNode")
+            c.title = AnyStr(x.title)
+            c.description = Join([x.qual, Join(x.langs, " / "), Bytes(x.size)], "  ·  ")
+            c.addFields({ badge: "TORBOX" })
+        end for
+        m.list.content = root
+        if fresh then
+            if shown.count() > 0 then
+                m.list.jumpToItem = 0
+                Rise(m.listBox, [0, 0], 44)
+            else
+                m.sig = ""
+            end if
+        else if keep > 0 and keep < shown.count() then
+            m.list.jumpToItem = keep
+        end if
+    end if
     drawFilters()
     if m.more then
         m.status.text = "Still looking…  " + shown.count().toStr() + " ready"
@@ -146,6 +190,7 @@ sub applyFilters()
     else
         m.status.text = shown.count().toStr() + " ready to play"
     end if
+    m.rest = m.status.text
 end sub
 
 function langsOf(name as string) as object
@@ -171,37 +216,42 @@ function langsOf(name as string) as object
 end function
 
 sub drawFilters()
-    f = m.top.findNode("filters")
     if m.mode <> "torbox" then
-        f.visible = false
+        m.filters.visible = false
         m.status.translation = [500, 250]
         return
     end if
-    f.visible = true
-    while f.getChildCount() > 0
-        f.removeChildIndex(0)
-    end while
-    m.fBtns = [NewButton("Quality: " + m.fQ, "q"), NewButton("Language: " + m.fL, "l")]
+    m.filters.visible = true
+    if m.fBtns = invalid then
+        m.fBtns = [NewButton("Quality: All", "q", "quality", "chevron"), NewButton("Language: All", "l", "audio", "chevron")]
+        for each b in m.fBtns
+            m.filters.appendChild(b)
+        end for
+        Rise(m.filters, [500, 232], 18)
+    end if
+    SetButtonText(m.fBtns[0], "Quality: " + m.fQ)
+    SetButtonText(m.fBtns[1], "Language: " + m.fL)
     x = 0
     for i = 0 to 1
         b = m.fBtns[i]
         b.translation = [x, 0]
         x = x + b.w + 20
-        f.appendChild(b)
-        ButtonFocus(b, m.zone = "filters" and m.fAt = i)
+        ButtonFocus(b, m.zone <> "list" and m.fAt = i)
     end for
-    m.status.translation = [500 + x + 20, 250]
+    m.status.translation = [500 + x + 16, 250]
 end sub
 
-sub cycleFilter()
+' The drop-down under a filter pill, with how many copies each choice would show
+sub openFilter()
     if m.fAt = 0 then
         opts = ["All", "1080p", "720p", "4K"]
         cur = m.fQ
+        title = "QUALITY"
     else
         opts = ["All"]
         seen = {}
         for each x in m.all
-            for each l in langsOf(AnyStr(x.title))
+            for each l in x.langs
                 if not seen.doesExist(l) then
                     seen[l] = true
                     opts.push(l)
@@ -209,13 +259,41 @@ sub cycleFilter()
             end for
         end for
         cur = m.fL
+        title = "LANGUAGE"
     end if
-    nxt = opts[0]
-    for i = 0 to opts.count() - 1
-        if opts[i] = cur and i + 1 < opts.count() then nxt = opts[i + 1]
+    items = []
+    m.opts = []
+    for each o in opts
+        if m.fAt = 0 then n = filtered(o, m.fL).count() else n = filtered(m.fQ, o).count()
+        if o = "All" or o = cur or n > 0 then
+            items.push({ label: o, note: n.toStr(), on: o = cur })
+            m.opts.push(o)
+        end if
     end for
-    if m.fAt = 0 then m.fQ = nxt else m.fL = nxt
+    m.zone = "drop"
+    m.drop.translation = [500 + m.fBtns[m.fAt].translation[0], 322]
+    m.drop.visible = true
+    m.drop.setup = { title: title, items: items, width: 440, up: false }
+    m.drop.setFocus(true)
+end sub
+
+sub onFilterPicked()
+    chosen = m.opts[m.drop.picked]
+    if m.fAt = 0 then m.fQ = chosen else m.fL = chosen
+    closeDrop()
+    m.sig = ""
     applyFilters()
+end sub
+
+sub onFilterClosed()
+    closeDrop()
+end sub
+
+sub closeDrop()
+    m.drop.visible = false
+    m.zone = "filters"
+    m.hold.setFocus(true)
+    drawFilters()
 end sub
 
 sub onPick()
@@ -302,7 +380,9 @@ sub onItem(ev as object)
         end for
         m.list.content = root
         m.list.jumpToItem = 0
+        Rise(m.listBox, [0, 0], 44)
         m.status.text = vids.count().toStr() + " videos inside"
+        m.rest = m.status.text
     end if
 end sub
 
@@ -327,7 +407,8 @@ sub onPlayLink(ev as object)
     fmt = ""
     if ext = "mkv" then fmt = "mkv"
     if ext = "mp4" or ext = "m4v" or ext = "mov" then fmt = "mp4"
-    m.status.text = ""
+    ' what the line said before "Starting…", for when you come back
+    m.status.text = AnyStr(m.rest)
     Go("PlayerScreen", { url: url, format: fmt, title: AnyStr(m.item.title), label: AnyStr(m.playing.name) })
 end sub
 
@@ -337,6 +418,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         m.zone = "list"
         m.kicker.text = "TORBOX  ·  READY TO PLAY, NOTHING TO WAIT FOR"
         m.more = false
+        m.sig = ""
         applyFilters()
         m.list.setFocus(true)
         return true
@@ -356,7 +438,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 m.fAt = 1
                 drawFilters()
             else if key = "OK" then
-                cycleFilter()
+                openFilter()
             else if key = "down" or key = "back" then
                 m.zone = "list"
                 drawFilters()
@@ -378,6 +460,8 @@ function forTv(items as object, isShow as boolean) as object
         tiny = (not isShow) and Num(x.size) > 0 and Num(x.size) < 400 * 1048576
         if not bad.isMatch(name) and not tiny then
             q = QualityOf(name)
+            x.qual = q
+            x.langs = langsOf(name)
             r = 3
             if q = "1080p" then r = 0
             if q = "720p" then r = 1

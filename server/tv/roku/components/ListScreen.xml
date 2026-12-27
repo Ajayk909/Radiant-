@@ -7,17 +7,25 @@
   <script type="text/brightscript" uri="pkg:/components/common.brs" />
   <script type="text/brightscript" uri="pkg:/components/ListScreen.brs" />
   <children>
-    <Poster id="bd" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0.4" />
-    <Rectangle width="1920" height="1080" color="0x14112ACC" />
-    <Poster id="poster" width="330" height="495" translation="[96, 200]" loadDisplayMode="scaleToZoom" />
-    <Label id="posterName" width="330" wrap="true" maxLines="2" translation="[96, 722]" />
+    <!-- The artwork as soft colour: loaded tiny, stretched to fill -->
+    <Poster id="bd" width="1920" height="1080" loadWidth="96" loadHeight="54" loadDisplayMode="scaleToZoom" opacity="0" />
+    <Poster uri="pkg:/images/wash.png" width="1920" height="1080" />
+    <Group id="side">
+      <Poster uri="pkg:/images/shadow.9.png" width="410" height="575" translation="[56, 160]" />
+      <Poster id="poster" width="330" height="495" translation="[96, 200]" loadDisplayMode="scaleToZoom" />
+      <Label id="posterName" width="330" wrap="true" maxLines="2" translation="[96, 724]" />
+    </Group>
     <Label id="kicker" translation="[500, 104]" />
     <Label id="heading" width="1324" translation="[500, 140]" />
     <Group id="filters" translation="[500, 232]" visible="false" />
+    <!-- Holds the remote while you're on the filter pills -->
     <Group id="hold" focusable="true" />
-    <Label id="status" width="1324" translation="[500, 250]" />
-    <MarkupList id="list" translation="[500, 340]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
-      numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <Label id="status" width="700" translation="[500, 250]" />
+    <Group id="listBox">
+      <MarkupList id="list" translation="[500, 340]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
+        numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    </Group>
+    <DropMenu id="drop" visible="false" />
     <Timer id="again" duration="2.5" />
     <Timer id="check" duration="1.5" />
   </children>

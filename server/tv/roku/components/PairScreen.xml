@@ -7,6 +7,7 @@
   <script type="text/brightscript" uri="pkg:/components/common.brs" />
   <script type="text/brightscript" uri="pkg:/components/PairScreen.brs" />
   <children>
+    <Poster uri="pkg:/images/glass.9.png" translation="[360, 60]" width="1200" height="900" />
     <Poster uri="pkg:/images/logo.png" width="120" height="120" translation="[900, 110]" />
     <Label id="title" width="1920" horizAlign="center" translation="[0, 270]" text="SIGN IN TO RADIANT" />
     <Label id="lead" width="1920" horizAlign="center" translation="[0, 370]" />
