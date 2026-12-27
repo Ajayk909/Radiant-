@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One poster in a row or grid. Grows a little and gets a soft white ring when focused; shows how far you got. -->
+<component name="PosterItem" extends="Group">
+  <interface>
+    <field id="itemContent" type="node" onChange="onContent" />
+    <field id="focusPercent" type="float" onChange="onFocus" />
+    <field id="rowListHasFocus" type="boolean" onChange="onFocus" />
+    <field id="gridHasFocus" type="boolean" onChange="onFocus" />
+    <field id="width" type="float" onChange="onSize" />
+    <field id="height" type="float" onChange="onSize" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/PosterItem.brs" />
+  <children>
+    <Group id="card">
+      <Rectangle id="ph" color="0xFFFFFF14" />
+      <Label id="phText" horizAlign="center" vertAlign="center" wrap="true" maxLines="4" />
+      <Poster id="art" loadDisplayMode="scaleToZoom" />
+      <Rectangle id="barBg" color="0x00000099" height="8" visible="false" />
+      <Rectangle id="bar" color="0xFFFFFFFF" height="8" visible="false" />
+      <Poster id="ring" uri="pkg:/images/ring.9.png" opacity="0" />
+    </Group>
+    <Label id="name" opacity="0" horizAlign="center" />
+  </children>
+</component>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowsClockwise, ArrowSquareOut, Bell, Binoculars, Check, Copy, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, Lightning, MoonStars, Palette, Play, PlayCircle, Question, ShareNetwork, SignOut, Sparkle, SpeakerHigh, SunHorizon, Trash, UserCircle, UsersThree } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowSquareOut, Bell, Binoculars, Check, Copy, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, Lightning, MoonStars, Palette, Play, PlayCircle, Question, ShareNetwork, SignOut, Sparkle, SpeakerHigh, SunHorizon, Trash, UserCircle, UsersThree, MonitorPlay } from '@phosphor-icons/react';
 import { api, fmtBytes, tmdb } from '../api.js';
 import { put, useData } from '../lib/data.js';
 import { setPref, usePrefs } from '../lib/prefs.js';
@@ -9,6 +9,7 @@ import { Logo } from './Brand.jsx';
 import { HOME_ROWS } from './Home.jsx';
 import { usePlayers } from './PlaySheet.jsx';
 import { VISUALS } from './Visual.jsx';
+import { SignInTv, GetTvApp } from './TvApp.jsx';
 
 const Switch = ({ on, set, label, hint, disabled }) => (
   <button className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={!!on} disabled={disabled} onClick={() => set(!on)}><span><b>{label}</b>{hint && <small>{hint}</small>}</span><i /></button>
@@ -229,7 +230,10 @@ function Account() {
     </>
   );
 }
-const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['torbox', 'TorBox', Lightning, TorBox], ['alerts', 'Notifications', Bell, Alerts], ['share', 'Sharing', ShareNetwork, Sharing], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
+function TvPart() {
+  return <><h2>TV app</h2><p className="soft">Radiant on your Roku TV: the same catalogue, library and TorBox, with the remote.</p><SignInTv /><GetTvApp /></>;
+}
+const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['torbox', 'TorBox', Lightning, TorBox], ['alerts', 'Notifications', Bell, Alerts], ['share', 'Sharing', ShareNetwork, Sharing], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['tv', 'TV app', MonitorPlay, TvPart], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
 export default function Settings({ tab }) {
   const { update } = useApp(), [id, , , Part] = PARTS.find(([k]) => k === tab) || PARTS[0];
   return (

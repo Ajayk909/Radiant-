@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Home: the highlighted title fills the screen behind big white type, with rows of posters below. -->
+<component name="HomeScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/HomeScreen.brs" />
+  <children>
+    <Poster id="bdA" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0" scaleRotateCenter="[960, 540]" />
+    <Poster id="bdB" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0" scaleRotateCenter="[960, 540]" />
+    <Poster uri="pkg:/images/overlay_hero.png" width="1920" height="1080" />
+
+    <Poster uri="pkg:/images/logo.png" width="64" height="64" translation="[96, 52]" />
+    <Label id="brand" text="RADIANT" translation="[178, 64]" />
+    <Group id="nav" />
+
+    <LayoutGroup id="hero" translation="[96, 170]" itemSpacings="[14, 16, 16]">
+      <Label id="kicker" />
+      <Label id="heroTitle" width="1180" wrap="true" maxLines="2" lineSpacing="-6" />
+      <Label id="meta" />
+      <Label id="overview" width="980" wrap="true" maxLines="2" lineSpacing="4" />
+    </LayoutGroup>
+
+    <Label id="loading" width="1920" horizAlign="center" translation="[0, 760]" text="Loading your Radiant…" />
+    <Group id="rowsClip" translation="[0, 590]" clippingRect="[0, -40, 1920, 530]">
+      <RowList id="rows" translation="[96, 0]"
+        itemComponentName="PosterItem"
+        itemSize="[1824, 410]" rowItemSize="[[200, 300]]" rowItemSpacing="[[30, 0]]" itemSpacing="[0, 0]"
+        numRows="3" showRowLabel="[true]" rowLabelOffset="[[0, 16]]"
+        rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocus" drawFocusFeedback="false" />
+    </Group>
+
+    <Animation id="fade" duration="0.9" easeFunction="inOutCubic">
+      <FloatFieldInterpolator id="fadeIn" key="[0, 1]" keyValue="[0, 1]" fieldToInterp="bdA.opacity" />
+      <FloatFieldInterpolator id="fadeOut" key="[0, 1]" keyValue="[1, 0]" fieldToInterp="bdB.opacity" />
+      <Vector2DFieldInterpolator id="settle" key="[0, 1]" keyValue="[[1.06, 1.06], [1.0, 1.0]]" fieldToInterp="bdA.scale" />
+    </Animation>
+    <Animation id="textIn" duration="0.35" easeFunction="outCubic">
+      <FloatFieldInterpolator key="[0, 1]" keyValue="[0.2, 1]" fieldToInterp="hero.opacity" />
+      <Vector2DFieldInterpolator key="[0, 1]" keyValue="[[116, 170], [96, 170]]" fieldToInterp="hero.translation" />
+    </Animation>
+    <Timer id="bdTimer" duration="0.35" />
+    <Timer id="giveUp" duration="9" />
+    <Timer id="signOutWindow" duration="4" />
+  </children>
+</component>

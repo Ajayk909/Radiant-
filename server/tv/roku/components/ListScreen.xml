@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A list beside the poster: a show's episodes, or TorBox's ready-to-play releases (and the files inside one). -->
+<component name="ListScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" onChange="onData" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/ListScreen.brs" />
+  <children>
+    <Poster id="bd" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0.4" />
+    <Rectangle width="1920" height="1080" color="0x14112ACC" />
+    <Poster id="poster" width="330" height="495" translation="[96, 200]" loadDisplayMode="scaleToZoom" />
+    <Label id="posterName" width="330" wrap="true" maxLines="2" translation="[96, 722]" />
+    <Label id="kicker" translation="[500, 104]" />
+    <Label id="heading" width="1324" translation="[500, 140]" />
+    <Label id="status" width="1324" translation="[500, 228]" />
+    <MarkupList id="list" translation="[500, 290]" itemComponentName="ListItem" itemSize="[1324, 112]" itemSpacing="[0, 14]"
+      numRows="6" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <Timer id="again" duration="2.5" />
+    <Timer id="check" duration="1.5" />
+  </children>
+</component>

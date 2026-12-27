@@ -18,7 +18,7 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
   // Send it to TorBox once
   useEffect(() => {
     if (started.current) return; started.current = true;
-    api('/torbox/add', { method: 'POST', body: { downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, title: r.title } })
+    api('/torbox/add', { method: 'POST', body: { downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, hash: r.hash, title: r.title } })
       .then((x) => setId(x.id)).catch((e) => setErr(e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

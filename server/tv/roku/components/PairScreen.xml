@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Sign in: the TV shows a code, someone types it in Radiant on their phone. No passwords on the remote. -->
+<component name="PairScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/PairScreen.brs" />
+  <children>
+    <Poster uri="pkg:/images/logo.png" width="120" height="120" translation="[900, 110]" />
+    <Label id="title" width="1920" horizAlign="center" translation="[0, 270]" text="SIGN IN TO RADIANT" />
+    <Label id="lead" width="1920" horizAlign="center" translation="[0, 370]" />
+    <Group id="codeRow" translation="[0, 460]" />
+    <Label id="status" width="1920" horizAlign="center" translation="[0, 668]" />
+    <LayoutGroup id="steps" translation="[960, 760]" horizAlignment="center" itemSpacings="[14]" />
+    <Label id="foot" width="1920" horizAlign="center" translation="[0, 990]" />
+    <Timer id="poll" duration="2.5" repeat="true" />
+    <Timer id="renew" duration="570" />
+    <Timer id="retry" duration="8" />
+  </children>
+</component>

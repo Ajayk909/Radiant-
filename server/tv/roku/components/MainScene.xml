@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The app's frame: a stack of screens (home, title, list, player...), the sign-in, and short messages. -->
+<component name="MainScene" extends="Scene">
+  <interface>
+    <function name="navigate" />
+    <function name="back" />
+    <function name="reset" />
+    <function name="toast" />
+    <function name="signedOut" />
+    <function name="signedIn" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+  <children>
+    <Poster id="bg" uri="pkg:/images/bg.jpg" width="1920" height="1080" />
+    <Group id="stack" />
+    <Group id="toastBox" visible="false" opacity="0">
+      <Poster id="toastBg" uri="pkg:/images/panel.9.png" height="88" />
+      <Label id="toastText" height="88" vertAlign="center" horizAlign="center" />
+    </Group>
+    <Animation id="toastIn" duration="0.25" easeFunction="outCubic">
+      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="toastBox.opacity" />
+    </Animation>
+    <Timer id="toastTimer" duration="4" />
+  </children>
+</component>

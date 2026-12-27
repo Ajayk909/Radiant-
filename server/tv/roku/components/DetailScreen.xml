@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A title: full-screen backdrop, the story, and what you can do: play from your library, episodes, TorBox. -->
+<component name="DetailScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" onChange="onData" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/DetailScreen.brs" />
+  <children>
+    <Poster id="bd" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0" scaleRotateCenter="[960, 540]" />
+    <Poster uri="pkg:/images/overlay_detail.png" width="1920" height="1080" />
+    <Group id="page">
+      <LayoutGroup id="info" translation="[96, 140]" itemSpacings="[14, 14, 22, 22, 16]">
+        <Label id="kicker" />
+        <Label id="title" width="1240" wrap="true" maxLines="2" lineSpacing="-8" />
+        <Label id="genres" />
+        <Label id="overview" width="1020" wrap="true" maxLines="4" lineSpacing="4" />
+        <Label id="cast" width="1100" wrap="true" maxLines="1" />
+        <Label id="status" />
+      </LayoutGroup>
+      <Group id="buttons" translation="[96, 790]" />
+      <Label id="moreTitle" text="MORE LIKE THIS" translation="[96, 940]" visible="false" />
+      <RowList id="similar" translation="[96, 1000]" itemComponentName="PosterItem"
+        itemSize="[1824, 330]" rowItemSize="[[170, 255]]" rowItemSpacing="[[28, 0]]" numRows="1" showRowLabel="[false]"
+        rowFocusAnimationStyle="floatingFocus" drawFocusFeedback="false" />
+    </Group>
+    <Animation id="bdIn" duration="1.0" easeFunction="outCubic">
+      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="bd.opacity" />
+      <Vector2DFieldInterpolator key="[0, 1]" keyValue="[[1.06, 1.06], [1.0, 1.0]]" fieldToInterp="bd.scale" />
+    </Animation>
+    <Animation id="pageIn" duration="0.5" easeFunction="outCubic">
+      <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="page.opacity" />
+      <Vector2DFieldInterpolator key="[0, 1]" keyValue="[[0, 24], [0, 0]]" fieldToInterp="page.translation" />
+    </Animation>
+    <Animation id="slide" duration="0.45" easeFunction="inOutCubic">
+      <Vector2DFieldInterpolator id="slideTo" key="[0, 1]" keyValue="[[0, 0], [0, -470]]" fieldToInterp="page.translation" />
+    </Animation>
+  </children>
+</component>

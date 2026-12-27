@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Radiant can't be reached: say so plainly and keep trying. -->
+<component name="OfflineScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" onChange="onData" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/OfflineScreen.brs" />
+  <children>
+    <Poster uri="pkg:/images/logo.png" width="120" height="120" translation="[900, 200]" />
+    <Label id="title" width="1920" horizAlign="center" translation="[0, 370]" text="CAN'T REACH RADIANT" />
+    <Label id="body" width="1300" horizAlign="center" wrap="true" translation="[310, 480]" />
+    <Group id="btns" translation="[0, 720]" />
+    <Timer id="again" duration="15" repeat="true" />
+  </children>
+</component>

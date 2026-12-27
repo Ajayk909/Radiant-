@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Playing: your library through Jellyfin (remembers where you stopped, next episode follows), or TorBox directly. -->
+<component name="PlayerScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" onChange="onData" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/PlayerScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x000000FF" />
+    <Video id="video" width="1920" height="1080" enableUI="true" />
+    <Group id="wait">
+      <Poster uri="pkg:/images/logo.png" width="96" height="96" translation="[912, 400]" />
+      <Label id="waitTitle" width="1920" horizAlign="center" translation="[0, 530]" />
+      <Label id="waitText" width="1920" horizAlign="center" translation="[0, 610]" />
+    </Group>
+    <Group id="upNext" visible="false" translation="[1280, 820]">
+      <Poster uri="pkg:/images/panel.9.png" width="544" height="150" />
+      <Label id="upKicker" text="UP NEXT" translation="[34, 26]" />
+      <Label id="upName" width="476" translation="[34, 66]" />
+    </Group>
+    <Timer id="tick" duration="15" repeat="true" />
+    <Timer id="retry" duration="5" />
+  </children>
+</component>

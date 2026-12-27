@@ -104,3 +104,24 @@ test('the owner still reaches everything on the main address', async () => {
 test('signed-out visitors get 401, not data', async () => {
   for (const p of ['/api/downloads', '/api/library/movies', '/api/shares']) assert.equal((await call(PORT, 'GET', p)).status, 401, p);
 });
+
+// The TV app: a guest signs their TV in with its code; the TV then has exactly the guest's rights, nothing more
+test('a guest can sign in a TV with its code, and the TV is still only a guest', async () => {
+  const start = await (await fetch(`http://127.0.0.1:${GUEST}/api/tv/start`, { method: 'POST' })).json();
+  assert.match(start.code, /^[A-Z2-9]{6}$/);
+  const poll = (key) => fetch(`http://127.0.0.1:${GUEST}/api/tv/poll?code=${start.code}&key=${key}`).then((r) => r.json());
+  assert.deepEqual(await poll(start.key), { waiting: true });
+  const cookie = await signIn(GUEST, 'Testguest', GUEST_PW);
+  assert.equal((await call(GUEST, 'POST', '/api/tv/approve', cookie, { code: start.code.toLowerCase() })).status, 200);
+  assert.deepEqual(await poll('wrong-key'), { gone: true }, 'someone who only saw the code gets nothing');
+  const got = await poll(start.key);
+  assert.equal(got.name, 'Testguest');
+  assert.deepEqual(await poll(start.key), { gone: true }, 'the code works once');
+  const tv = (p, method = 'GET') => fetch(`http://127.0.0.1:${GUEST}${p}`, { method, headers: { Authorization: `Bearer ${got.token}` } });
+  const s = await (await tv('/api/session')).json();
+  assert.equal(s.authed, true); assert.equal(s.role, 'guest');
+  assert.equal((await tv('/api/trending')).status, 200);
+  for (const p of ['/api/downloads', '/api/indexers', '/api/torbox/jobs', '/api/settings']) assert.equal((await tv(p)).status, 403, p);
+  assert.equal((await call(GUEST, 'POST', '/api/tv/approve', null, { code: 'ABCDEF' })).status, 401, 'approving needs a sign-in');
+  assert.equal((await call(PORT, 'GET', '/api/tv/app', await signIn(PORT, '', OWNER_PW))).status, 200, 'the owner can get the TV app');
+});

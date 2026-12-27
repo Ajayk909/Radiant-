@@ -243,3 +243,21 @@ a.helper.up:hover { transform: translateY(-3px); background: var(--tile-2); }
 @media (min-width: 761px) and (max-height: 820px) { .map .node small { display: none; } }
 .map { min-height: 560px; }
 @media (max-width: 600px) { .field form { flex-wrap: nowrap; } .field form .search { flex: 1 1 auto; min-width: 0; width: auto; } .field form .btn { min-height: 52px; padding: 0 20px; } }
+
+/* ---------- TV app: sign a TV in with its code, get the Roku app ---------- */
+.tv-page .panel { max-width: 760px; }
+.tv-signin h2 { display: flex; align-items: center; gap: 10px; }
+.tv-code { display: flex; gap: 12px; flex-wrap: wrap; margin: 14px 0 8px; }
+.tv-code input { flex: 1 1 220px; min-width: 0; font: 760 34px/1 inherit; font-family: inherit; letter-spacing: .32em; text-transform: uppercase; text-align: center; padding: 16px 18px; border-radius: 18px; border: 0; color: var(--ink); background: var(--tile); box-shadow: var(--edge); }
+.tv-code input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.tv-done { color: var(--good, #7ee2a8); font-weight: 600; }
+.tv-done svg { vertical-align: -3px; margin-right: 6px; }
+.tv-get { margin-top: 22px; border-top: 1px solid var(--hair); padding-top: 14px; }
+.tv-get-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: none; border: 0; color: var(--ink); text-align: left; padding: 6px 0; cursor: pointer; font: inherit; }
+.tv-get-head span { display: grid; gap: 2px; }
+.tv-get-head[aria-expanded=true] svg { transform: rotate(180deg); }
+.tv-steps { margin-top: 14px; }
+.tv-steps li > .tv-server, .tv-steps li > .btn, .tv-steps li > small { display: flex; margin-top: 10px; }
+.tv-steps li > .btn { display: inline-flex; }
+.tv-steps li > .tv-server { display: grid; gap: 6px; width: 100%; max-width: 420px; }
+.tv-server input { padding: 11px 14px; border-radius: 12px; border: 0; color: var(--ink); background: var(--tile); box-shadow: var(--edge); font: inherit; }

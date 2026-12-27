@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { House, FilmSlate, Television, MusicNotes, Headphones, BookOpen, DownloadSimple, Stack, MagnifyingGlass, GearSix, FlowerLotus, GameController, CaretDown, SignOut, AppWindow, X } from '@phosphor-icons/react';
+import { House, FilmSlate, Television, MusicNotes, Headphones, BookOpen, DownloadSimple, Stack, MagnifyingGlass, GearSix, FlowerLotus, GameController, CaretDown, SignOut, AppWindow, X, MonitorPlay } from '@phosphor-icons/react';
 import { STREAMS } from '../data.js';
 import { PRIMARY, SECONDARY } from '../data.js';
 import { useApp } from '../App.jsx';
@@ -68,10 +68,10 @@ function InstallButton({ tab = false }) {
 
 // What a guest sees: the same catalogue (home, movies, shows, anime), their library and search. No downloads,
 // apps or settings exist for them (the server refuses those too).
-const GUEST_LINKS = [['', 'Home', House], ['s/movies', 'Movies', FilmSlate], ['s/tv', 'Shows', Television], ['s/anime', 'Anime', FlowerLotus], ['library', 'Library', Stack]];
+const GUEST_LINKS = [['', 'Home', House], ['s/movies', 'Movies', FilmSlate], ['s/tv', 'Shows', Television], ['s/anime', 'Anime', FlowerLotus], ['library', 'Library', Stack], ['tv', 'TV', MonitorPlay]];
 function GuestNav({ route }) {
   const { me, signOut, find } = useApp();
-  const cur = route.view === 'home' ? '' : route.view === 'stream' ? `s/${route.id}` : route.view === 'library' ? 'library' : '';
+  const cur = route.view === 'home' ? '' : route.view === 'stream' ? `s/${route.id}` : route.view === 'library' ? 'library' : route.view === 'tv' ? 'tv' : '';
   const is = (k) => (cur === k ? { className: 'on', 'aria-current': 'page' } : {});
   return (
     <>

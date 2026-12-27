@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Search the whole catalogue: type on the left, posters fill in on the right. -->
+<component name="SearchScreen" extends="Group">
+  <interface>
+    <field id="data" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common.brs" />
+  <script type="text/brightscript" uri="pkg:/components/SearchScreen.brs" />
+  <children>
+    <Label id="heading" text="SEARCH" translation="[96, 80]" />
+    <MiniKeyboard id="kb" translation="[96, 200]" />
+    <Label id="status" translation="[740, 120]" width="1100" />
+    <MarkupGrid id="grid" translation="[740, 200]" itemComponentName="PosterItem" numColumns="5" numRows="2"
+      itemSize="[190, 285]" itemSpacing="[28, 92]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <Timer id="wait" duration="0.6" />
+  </children>
+</component>

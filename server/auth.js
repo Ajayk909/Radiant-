@@ -30,6 +30,8 @@ export const GUEST_ROUTES = [
   // Indexer results, qBittorrent and saving to the owner's PC stay owner-only (the handlers check source=torbox).
   ['GET', /^\/api\/torbox$/], ['GET', /^\/api\/releases$/], ['POST', /^\/api\/torbox\/(cached|add|play|langs)$/],
   ['GET', /^\/api\/torbox\/item\/\d+$/], ['GET', /^\/api\/torbox\/tracks\/\d+\/\d+$/], ['GET', /^\/api\/download\/fast$/],
+  // The TV app: signing their TV in with its code, and getting the app
+  ['POST', /^\/api\/tv\/approve$/], ['GET', /^\/api\/tv\/app$/], ['POST', /^\/api\/tv\/start$/], ['GET', /^\/api\/tv\/poll$/],
 ];
 export const guestMay = (method, p) => GUEST_ROUTES.some(([m, re]) => (m === method || (m === 'GET' && method === 'HEAD')) && re.test(p));
 
@@ -52,6 +54,13 @@ export default function auth({ secret, password, adminName = 'admin', mock = fal
     const body = Buffer.from(JSON.stringify({ u: user.id, r: user.role, v: user.v || 0, exp: Date.now() + days * DAY })).toString('base64url');
     return `v2.${body}.${sign(body)}`;
   }
+  // A sign-in for another device of the same person (the TV app): same rules, a longer life
+  async function issueFor(user, days) {
+    if (user.id === 'owner') return issue({ id: 'owner', role: 'admin' }, days);
+    const u = (await load()).users.find((x) => x.id === user.id);
+    if (!u || u.disabled) throw Object.assign(new Error('Your sign-in has changed. Sign in again first.'), { status: 401 });
+    return issue({ id: u.id, role: u.role, v: u.v || 0 }, days);
+  }
   async function who(req) {
     const u = await fromCookie(req);
     // Demo mode with no password: whoever has no (valid) sign-in is the owner, so a demo guest can still be shown
@@ -59,7 +68,9 @@ export default function auth({ secret, password, adminName = 'admin', mock = fal
   }
 
   async function fromCookie(req) {
-    const t = String(req.cookies?.radiant || '');
+    // The browser sends the cookie; the TV app sends the same sign-in as a bearer token
+    const bearer = /^Bearer\s+(v2\.[\w-]+\.[\w-]+)$/.exec(String(req.get?.('authorization') || ''))?.[1];
+    const t = String(req.cookies?.radiant || bearer || '');
     if (t && same(t, legacy())) return { id: 'owner', name: adminName, role: 'admin' };
     const [v, body, sig] = t.split('.');
     if (v !== 'v2' || !body || !sig || !same(sig, sign(body))) return null;
@@ -113,5 +124,5 @@ export default function auth({ secret, password, adminName = 'admin', mock = fal
   async function removeShare(shareId) { await load(); const before = db.users.length; db.users = db.users.filter((x) => x.share !== shareId); await save(); return before - db.users.length; }
   async function guests() { return (await load()).users.filter((x) => x.role === 'guest'); }
 
-  return { who, login, issue, addInvite, inviteInfo, join, byShare: byShareFn, removeShare, guests };
+  return { who, login, issue, issueFor, addInvite, inviteInfo, join, byShare: byShareFn, removeShare, guests };
 }

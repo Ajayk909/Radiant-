@@ -25,6 +25,7 @@ import extrasKit, { trust } from './extras.js';
 import * as notes from './notify.js';
 import authKit, { guestMay, FOLDERS, LIBRARIES } from './auth.js';
 import shareKit from './share.js';
+import tvKit from './tv.js';
 import jellyfinKit from './jellyfin.js';
 import pickerKit, { isPack, isBook } from './picker.js';
 import stackKit from './stack.js';
@@ -154,6 +155,7 @@ app.use(express.json());
 app.use(cookieParser());
 
 const users = authKit({ secret: cfg.secret, password: cfg.password, adminName: cfg.adminName, mock: MOCK });
+const tv = tvKit({ secret: cfg.secret, issueFor: users.issueFor });
 // Behind Tailscale Serve and Docker, the address and https come from the proxy
 app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 const onGuestPort = (req) => req.socket.localPort === cfg.guestPort;
@@ -207,6 +209,26 @@ app.post('/api/join', async (req, res) => {
   if (tooMany(req)) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
   try { const u = await users.join(String(req.body?.code || ''), req.body?.name, req.body?.password); cookie(res, u); res.json({ ok: true, role: u.role }); }
   catch (e) { missed(req); res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// ---- The TV app: a TV signs in with a code someone types on their phone (see tv.js) ----
+const tvTries = new Map();
+app.post('/api/tv/start', (req, res) => {
+  const now = Date.now(), a = (tvTries.get(req.ip) || []).filter((t) => now - t < 10 * 60e3);
+  if (a.length >= 30) return res.status(429).json({ error: 'Too many codes. Wait a few minutes.' });
+  a.push(now); tvTries.set(req.ip, a);
+  try { const c = tv.start(); if (MOCK) console.log(`TV code ${c.code}`); res.json(c); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+app.get('/api/tv/poll', (req, res) => { res.set('Cache-Control', 'no-store'); res.json(tv.poll(req.query.code, req.query.key)); });
+// The app itself, for the Roku's install page (a signed link that works for an hour without a sign-in)
+app.get('/tv/app/:token', async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  const d = tv.readLink(String(req.params.token).replace(/\.zip$/, ''));
+  if (!d) return res.status(410).type('text').send('This download link has expired. Get a new one in Radiant → TV.');
+  try {
+    const z = await tv.appZip({ server: d.s, name: d.n, version: updater.VERSION });
+    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="Radiant-TV.zip"', 'Cache-Control': 'no-store' }).send(z);
+  } catch (e) { res.status(500).type('text').send(e.message); }
 });
 
 // ---- Requests from friends: one-tap Approve / Decline from the ntfy alert ----
@@ -269,6 +291,20 @@ const canDownload = async (u) => (u?.role !== 'guest' ? !!u : MOCK ? true : shar
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).then((d) => res.json(d)).catch((e) => {
   res.status(e.status || 500).json({ error: e.message || 'Something went wrong.' });
 });
+
+app.post('/api/tv/approve', wrap(async (req) => tv.approve(req.body?.code, req.user)));
+// Where the TV app should find this Radiant: guests get the public link; the owner gets the home (LAN) address
+app.get('/api/tv/app', wrap(async (req) => {
+  const here = origin(req), local = /\/\/(localhost|127\.|\[::1\])/.test(here);
+  const lan = env('LAN_IP') ? `http://${env('LAN_IP')}:${env('PORT', '3000')}` : null;
+  let server;
+  if (isGuest(req)) server = remote.publicUrl || here;
+  else server = /^https?:\/\/[\w.-]+(:\d+)?$/.test(String(req.query.server || '')) ? String(req.query.server) : lan || (local ? null : here);
+  return {
+    server, lan, guest: isGuest(req),
+    url: server ? `/tv/app/${tv.appLink(server, req.user.name)}.zip` : null,
+  };
+}));
 
 // ---- Each person's own Radiant: progress, continue watching, history ----
 const userKey = (req) => (req.user.role === 'admin' ? 'owner' : req.user.id);
@@ -1276,12 +1312,14 @@ app.post('/api/torbox/cached', wrap(async (req) => {
   return { cached: await tbx.cached(hashes) };
 }));
 app.post('/api/torbox/add', wrap(async (req) => {
-  const { downloadUrl, magnetUrl, title } = req.body || {};
+  const { downloadUrl, magnetUrl, title, hash } = req.body || {};
   await tbGuard(req, { adding: true });
   if (MOCK) { tbOwner.set('1', req.user?.id); return { id: 1 }; }
+  // A cached release is known by its hash, so a magnet made from it is enough (and much faster than fetching a .torrent)
+  const magnet = magnetUrl?.startsWith('magnet:') ? magnetUrl : /^[a-f0-9]{40}$/i.test(String(hash || '')) ? `magnet:?xt=urn:btih:${String(hash).toLowerCase()}&dn=${encodeURIComponent(String(title || '').slice(0, 200))}` : null;
   // Guests only ever add from a magnet (cached releases); fetching a .torrent from an indexer stays the owner's
-  if (req.user?.role === 'guest' && !magnetUrl?.startsWith('magnet:')) throw new HttpError(400, 'This release has no magnet link.');
-  const got = magnetUrl?.startsWith('magnet:') ? { magnet: magnetUrl } : await fetchRelease(downloadUrl || magnetUrl);
+  if (req.user?.role === 'guest' && !magnet) throw new HttpError(400, 'This release has no magnet link.');
+  const got = magnet ? { magnet } : await fetchRelease(downloadUrl || magnetUrl);
   const made = await tbx.add(got, title, { mine: true });
   tbOwner.set(String(made.id), req.user?.id);
   return made;

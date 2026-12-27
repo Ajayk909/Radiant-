@@ -21,8 +21,9 @@ const pages = {
   Finder: () => import('./components/Finder.jsx'), NowPlaying: () => import('./components/NowPlaying.jsx'), PlaySheet: () => import('./components/PlaySheet.jsx'),
   DeleteSheet: () => import('./components/DeleteSheet.jsx'), Cinema: () => import('./components/Cinema.jsx'), Indexers: () => import('./components/Indexers.jsx'),
   Shared: () => import('./components/Shared.jsx'), Setup: () => import('./components/Setup.jsx'), Picker: () => import('./components/Picker.jsx'),
+  TvApp: () => import('./components/TvApp.jsx'),
 };
-const { Stream, Downloads, Library, Services, Settings, Detail, Finder, NowPlaying, PlaySheet, DeleteSheet, Cinema, Indexers, Shared, Setup, Picker } = Object.fromEntries(Object.entries(pages).map(([k, f]) => [k, lazy(f)]));
+const { Stream, Downloads, Library, Services, Settings, Detail, Finder, NowPlaying, PlaySheet, DeleteSheet, Cinema, Indexers, Shared, Setup, Picker, TvApp } = Object.fromEntries(Object.entries(pages).map(([k, f]) => [k, lazy(f)]));
 const ahead = () => { for (const f of Object.values(pages)) f().catch(() => {}); };
 
 const Ctx = createContext(null);
@@ -30,7 +31,7 @@ export const useApp = () => useContext(Ctx);
 const parse = () => {
   const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 's' && streamById(b)) return { view: 'stream', id: b, mood: c || null };
-  if (['downloads', 'library', 'services', 'settings', 'indexers', 'shared', 'setup'].includes(a)) return { view: a, tab: b || null };
+  if (['downloads', 'library', 'services', 'settings', 'indexers', 'shared', 'setup', 'tv'].includes(a)) return { view: a, tab: b || null };
   if (a === 'join' && b) return { view: 'join', code: b };
   return { view: 'home' };
 };
@@ -74,7 +75,7 @@ export default function App() {
 
   const locked = !!(detail || finder || updating || choose || doomed || film || playerOpen || pick);
   const guest = me?.role === 'guest';
-  const signedIn = () => api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.role === 'guest' && !/^#\/(library|s\/(movies|tv|anime)|$)/.test(location.hash)) location.hash = '#/'; }).catch(() => setAuth(true));
+  const signedIn = () => api('/session').then((s) => { setMe(s); setAuth(s.authed); if (s.role === 'guest' && !/^#\/(library|tv|s\/(movies|tv|anime)|$)/.test(location.hash)) location.hash = '#/'; }).catch(() => setAuth(true));
 
   const say = useCallback((kind, msg) => { clearTimeout(timer.current); setToast({ kind, msg, id: Date.now() }); timer.current = setTimeout(() => setToast(null), 4600); }, []);
   // Everyone opens the same title page; for guests it shows only what they may do (watch, TorBox when allowed)
@@ -127,6 +128,7 @@ export default function App() {
             <Suspense fallback={<div className="page wait" />}>
               {route.view === 'home' ? <Home guest />
                 : route.view === 'stream' && streamById(route.id)?.kind === 'video' ? <Stream id={route.id} mood={route.mood} />
+                : route.view === 'tv' ? <TvApp code={route.tab || ''} />
                 : <Library tab={route.tab} guest />}
             </Suspense>
           </main>
@@ -148,6 +150,7 @@ export default function App() {
               {route.view === 'settings' && <Settings tab={route.tab} />}
               {route.view === 'shared' && <Shared />}
               {route.view === 'setup' && <Setup step={route.tab} />}
+              {route.view === 'tv' && <TvApp code={route.tab || ''} />}
             </Suspense>
           </main>
           <MiniPlayer />
