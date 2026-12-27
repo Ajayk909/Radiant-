@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowsClockwise, ArrowSquareOut, Bell, Binoculars, Check, Copy, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, MoonStars, Palette, Play, PlayCircle, Question, ShareNetwork, SignOut, Sparkle, SpeakerHigh, SunHorizon, Trash, UserCircle, UsersThree } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowSquareOut, Bell, Binoculars, Check, Copy, CircleHalf, DownloadSimple, HardDrives, House, Keyboard, Lightning, MoonStars, Palette, Play, PlayCircle, Question, ShareNetwork, SignOut, Sparkle, SpeakerHigh, SunHorizon, Trash, UserCircle, UsersThree } from '@phosphor-icons/react';
 import { api, fmtBytes, tmdb } from '../api.js';
 import { put, useData } from '../lib/data.js';
 import { setPref, usePrefs } from '../lib/prefs.js';
@@ -184,6 +184,39 @@ function Sharing() {
     </>
   );
 }
+function TorBox() {
+  const { say } = useApp(), { data } = useData('/torbox', { maxAge: 5000 }), [k, setK] = useState(''), [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { const r = await api('/torbox/key', { method: 'POST', body: { key: k } }); setK(''); put('/torbox', { ...r, canSave: data?.canSave }); say('ok', 'TorBox is connected.'); } catch (e) { say('err', e.message); }
+    setBusy(false);
+  };
+  const drop = async () => { setBusy(true); try { const r = await api('/torbox/key', { method: 'DELETE' }); put('/torbox', r); say('ok', 'TorBox key removed.'); } catch (e) { say('err', e.message); } setBusy(false); };
+  return (
+    <>
+      <h2>TorBox</h2>
+      <p className="soft lede">A cloud torrent service. Releases it already has show <b>Cached</b>: play them straight away, or save them to your library at full speed with no seeding. Needs the Essential plan or higher.</p>
+      {!data ? <p className="soft">Checking</p> : data.connected ? (
+        <>
+          <Line label="Connected" hint={`${data.plan} plan${data.expires ? `, renews ${new Date(data.expires).toLocaleDateString()}` : ''}`}><button className="btn tile small" disabled={busy} onClick={drop}><Trash size={16} />Remove key</button></Line>
+          {!data.canSave && <div className="note">Playing works now. Saving to your library needs one rebuild on the PC first, so Radiant can write to D:\data\torrents\torbox: <code>cd D:\radiant-stack; docker compose up -d radiant</code></div>}
+        </>
+      ) : (
+        <>
+          {data.error && <div className="note">{data.error}</div>}
+          <ol className="steps">
+            <li>Open <b>torbox.app</b> → <b>Settings</b> → <b>API key</b> and copy it.</li>
+            <li>Paste it here. It&rsquo;s kept on your PC only and never shown to guests.</li>
+          </ol>
+          <div className="tb-key">
+            <input type="password" autoComplete="off" spellCheck={false} placeholder="TorBox API key" value={k} onChange={(e) => setK(e.target.value)} aria-label="TorBox API key" />
+            <button className="btn lit small" disabled={busy || k.trim().length < 16} onClick={save}><Lightning size={16} weight="fill" />Connect</button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
 function Account() {
   const { signOut } = useApp();
   return (
@@ -196,7 +229,7 @@ function Account() {
     </>
   );
 }
-const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['alerts', 'Notifications', Bell, Alerts], ['share', 'Sharing', ShareNetwork, Sharing], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
+const PARTS = [['look', 'Look', Palette, Look], ['home', 'Home page', House, HomeRows], ['playback', 'Playback', PlayCircle, Playback], ['downloads', 'Downloads', DownloadSimple, Down], ['torbox', 'TorBox', Lightning, TorBox], ['alerts', 'Notifications', Bell, Alerts], ['share', 'Sharing', ShareNetwork, Sharing], ['storage', 'Storage', HardDrives, Storage], ['opening', 'Opening', SpeakerHigh, Opening], ['updates', 'Updates', ArrowsClockwise, Updates], ['shortcuts', 'Shortcuts', Keyboard, Keys], ['account', 'Account and apps', UserCircle, Account]];
 export default function Settings({ tab }) {
   const { update } = useApp(), [id, , , Part] = PARTS.find(([k]) => k === tab) || PARTS[0];
   return (

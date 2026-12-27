@@ -203,3 +203,27 @@ select option:checked { background-color: #3a2f6b; }
 .rel.best { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent, #9b7bff) 70%, transparent), 0 14px 34px -18px color-mix(in srgb, var(--accent, #9b7bff) 80%, transparent); }
 .rel-tags .bestpick { display: inline-flex; align-items: center; gap: 5px; color: #fff; font-weight: 750; background: linear-gradient(135deg, var(--accent, #9b7bff), color-mix(in srgb, var(--accent, #9b7bff) 55%, #ff7ab8)); border: 0; }
 .rel-tags .bestpick em { font-style: normal; font-weight: 600; opacity: .88; padding-left: 6px; margin-left: 2px; border-left: 1px solid rgb(255 255 255 / .4); }
+
+/* TorBox */
+.rel-tags .tbc { display: inline-flex; align-items: center; gap: 4px; color: #1a1200; font-weight: 800; background: linear-gradient(135deg, #ffd84d, #ffb020); border: 0; }
+.btn.round.tb-btn { color: var(--soft, #bbb); }
+.btn.round.tb-btn.hot { color: #1a1200; background: linear-gradient(135deg, #ffd84d, #ffb020); box-shadow: 0 6px 18px -8px #ffb020; }
+.tb-key { display: flex; gap: 8px; margin-top: 10px; }
+.tb-key input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid rgb(255 255 255 / .14); background: rgb(0 0 0 / .25); color: inherit; font: inherit; }
+.tb-sheet .tb-what { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tb-sheet .tb-what svg { color: #ffc23a; flex: none; }
+.tb-wait { display: flex; align-items: center; gap: 10px; }
+.tb-dot { width: 10px; height: 10px; border-radius: 50%; background: #ffc23a; animation: tb-pulse 1s ease-in-out infinite alternate; }
+@keyframes tb-pulse { to { opacity: .25; transform: scale(.7); } }
+.tb-fetch p { margin: 0 0 10px; }
+.tb-bar { height: 6px; border-radius: 99px; background: rgb(255 255 255 / .1); overflow: hidden; margin: 6px 0; }
+.tb-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ffd84d, #ffb020); transition: width .6s ease; }
+.tb-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 46vh; overflow: auto; }
+.tb-files li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgb(255 255 255 / .05); }
+.tb-name { flex: 1; min-width: 0; display: grid; }
+.tb-name b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.tb-do { display: flex; gap: 6px; flex: none; }
+.tb-save { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.tb-job { flex: 1; display: grid; gap: 2px; }
+.tb-job b { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 560px) { .tb-files li { flex-wrap: wrap; } .tb-do { width: 100%; } .tb-do .btn { flex: 1; } }

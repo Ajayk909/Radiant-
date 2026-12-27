@@ -15,6 +15,7 @@ import * as recs from './recs.js';
 import drop from './drop.js';
 import * as eps from './episodes.js';
 import * as best from './bestpick.js';
+import torboxKit from './torbox.js';
 import * as watch from './watch.js';
 import * as people from './people.js';
 import { lyrics as lyricsOf } from './lyrics.js';
@@ -407,6 +408,11 @@ app.post('/api/request', wrap(async (req) => {
 
 // Prowlarr's download links carry its API key. Take it out before a link goes to the browser;
 // /api/grab puts it back on the server.
+// A release's torrent ID (info hash), from Prowlarr or its magnet link: lets TorBox say whether it's cached
+function infoHash(r) {
+  const h = String(r.infoHash || /xt=urn:btih:([a-z0-9]{32,40})/i.exec(r.magnetUrl || '')?.[1] || '').toLowerCase();
+  return /^[a-f0-9]{40}$/.test(h) ? h : null;
+}
 function withoutKey(link) {
   try { const u = new URL(link); u.searchParams.delete('apikey'); return u.toString(); } catch { return null; }
 }
@@ -425,7 +431,7 @@ async function searchOnce(q, stream, subKey) {
   if (IX_FOR[stream]) { const ids = await ix.forCategory(IX_FOR[stream]).catch(() => []); for (const id of ids) query.append('indexerIds', String(id)); }
   const d = await call('prowlarr', `/api/v1/search?${query}`);
   return d.map((r) => ({
-    guid: r.guid, indexerId: r.indexerId, title: r.title, indexer: r.indexer, size: r.size,
+    guid: r.guid, indexerId: r.indexerId, title: r.title, indexer: r.indexer, size: r.size, hash: infoHash(r),
     seeders: r.seeders ?? null, leechers: r.leechers ?? null, age: r.age, protocol: r.protocol, info: seenInfo(r.infoUrl, r.indexer),
     downloadUrl: r.downloadUrl ? withoutKey(r.downloadUrl) : null, magnetUrl: r.magnetUrl?.startsWith('magnet:') ? r.magnetUrl : r.magnetUrl ? withoutKey(r.magnetUrl) : null,
   })).filter((r) => r.protocol === 'torrent');
@@ -455,7 +461,7 @@ app.get('/api/releases', wrap(async (req) => {
   const stream = String(req.query.stream || '');
   const placed = req.query.place === '1' && ['tv', 'anime'].includes(stream) && /^\d+$/.test(String(req.query.tmdbId || ''));
   if (MOCK) {
-    const xs = mock.releases(req.query.q, stream, placed && req.query).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
+    const xs = mock.releases(req.query.q, stream, placed && req.query).map((r) => ({ ...r, hash: r.hash || crypto.createHash('sha1').update(r.guid || r.title).digest('hex') })).map((r, i) => (stream === 'games' ? { ...r, ...trust(r) } : stream === 'anime' || stream === 'tv' ? { ...r, title: !placed && i % 3 === 0 ? `${r.title.replace(/-GRP\d+$/, '')}.S01-S02.Batch-GRP${i}` : r.title, pack: i % 3 === 0 } : r));
     if (!placed) return best.rank(xs, stream);
     const info = mock.showInfo();
     return withPlaces(xs, info, req.query, stream);
@@ -1136,6 +1142,61 @@ app.get('/play/:token/:name', (req, res) => {
   req.query.file = file;
   media.stream(req, res).catch((e) => res.status(e.status || 500).send(e.message));
 });
+
+// ---- TorBox: cached releases play straight away, or save to the library at full speed with no seeding ----
+const tbx = torboxKit({ dataDir: env('DATA_DIR', '/data'), mediaDir: path.resolve(process.env.MEDIA_DIR || '/media') });
+const tbSign = (id, fileId) => { const body = Buffer.from(JSON.stringify({ i: id, f: fileId, exp: Date.now() + LINK_HOURS * 3600e3 })).toString('base64url'); return `${body}.${crypto.createHmac('sha256', cfg.secret).update('tb:' + body).digest('base64url')}`; };
+const tbRead = (t) => {
+  const [body, sig] = String(t || '').split('.');
+  if (!body || !sig) return null;
+  const want = crypto.createHmac('sha256', cfg.secret).update('tb:' + body).digest('base64url');
+  if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  try { const d = JSON.parse(Buffer.from(body, 'base64url').toString()); return d.exp > Date.now() ? d : null; } catch { return null; }
+};
+app.get('/api/torbox', wrap(async () => (MOCK ? mock.torbox() : { ...(await tbx.status()), canSave: await tbx.writable() })));
+app.post('/api/torbox/key', wrap(async (req) => (MOCK ? { connected: true, plan: 'Essential' } : tbx.setKey(req.body?.key))));
+app.delete('/api/torbox/key', wrap(async () => (MOCK ? { connected: false } : tbx.forget())));
+app.post('/api/torbox/cached', wrap(async (req) => {
+  const hashes = (req.body?.hashes || []).slice(0, 300);
+  if (MOCK) return { cached: hashes.filter((h, i) => i % 3 === 0) };
+  if (!(await tbx.key())) return { cached: [] };
+  return { cached: await tbx.cached(hashes) };
+}));
+app.post('/api/torbox/add', wrap(async (req) => {
+  const { downloadUrl, magnetUrl, title } = req.body || {};
+  if (MOCK) return { id: 1 };
+  const got = magnetUrl?.startsWith('magnet:') ? { magnet: magnetUrl } : await fetchRelease(downloadUrl || magnetUrl);
+  return tbx.add(got, title);
+}));
+app.get('/api/torbox/item/:id', wrap(async (req) => (MOCK ? mock.torboxItem() : tbx.item(req.params.id))));
+app.delete('/api/torbox/item/:id', wrap(async (req) => { if (!MOCK) await tbx.remove(req.params.id); return { ok: true }; }));
+// A link VLC (or the browser) can open. It points back at Radiant, which hands out the CDN link, so the key never leaves.
+app.post('/api/torbox/play', wrap(async (req) => {
+  const { id, fileId, name } = req.body || {};
+  if (id == null || fileId == null) throw new HttpError(400, 'Which file?');
+  return { url: `${origin(req)}/tb/${tbSign(id, fileId)}/${encodeURIComponent(String(name || 'video').slice(0, 120))}` };
+}));
+app.get('/tb/:token/:name', async (req, res) => {
+  const d = tbRead(req.params.token);
+  if (!d) return res.status(410).send('This link has expired. Make a new one in Radiant.');
+  try { res.redirect(302, MOCK ? '/api/stream?file=media/movies/demo.mkv' : await tbx.link(d.i, d.f)); } catch (e) { res.status(502).send(e.message); }
+});
+app.post('/api/torbox/save', wrap(async (req) => {
+  const { id, fileIds, title, stream, tmdbId, mediaType } = req.body || {};
+  if (MOCK) return { id: String(id), name: title, total: 1, got: 1, state: 'done' };
+  const anime = stream === 'anime', kind = stream === 'tv' || (anime && mediaType !== 'movie') ? 'tv' : 'movie';
+  if ((stream === 'movies' || stream === 'tv' || anime) && tmdbId) await ensureTracked(kind, tmdbId, anime).catch(() => {});
+  const ROUTE = { movies: ['radarr', 'DownloadedMoviesScan'], tv: ['sonarr', 'DownloadedEpisodesScan'], anime: kind === 'tv' ? ['sonarr', 'DownloadedEpisodesScan'] : ['radarr', 'DownloadedMoviesScan'], music: ['lidarr', 'DownloadedAlbumsScan'] }[stream];
+  return tbx.save(id, fileIds, {
+    title,
+    done: async (rel) => {
+      if (ROUTE) await call(ROUTE[0], `/api/${ROUTE[0] === 'lidarr' ? 'v1' : 'v3'}/command`, { method: 'POST', body: { name: ROUTE[1], path: `/data/${rel.replace(/^\/+/, '')}`, importMode: 'Move' } });
+      forgetLists();
+      await notes.notify({ title: '⚡ Saved from TorBox', message: `${title || 'Download'} is in your library${ROUTE ? ' (being sorted now)' : ''}.`, tags: ['zap'], kind: 'download' }).catch(() => {});
+    },
+  });
+}));
+app.get('/api/torbox/jobs', wrap(async () => (MOCK ? [] : tbx.jobs())));
 
 // ---- Share library (Wizarr + guest logins) ----
 const shares = shareKit({ users, jellyfin: jelly });

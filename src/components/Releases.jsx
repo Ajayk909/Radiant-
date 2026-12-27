@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { langsOf } from '../lib/langs.js';
-import { DownloadSimple, Check, ShieldWarning, ShieldCheck, ListChecks, Images, CaretDown, CaretLeft, CaretRight, X, ArrowSquareOut, SpeakerHigh, ClosedCaptioning, Sparkle } from '@phosphor-icons/react';
+import { DownloadSimple, Check, ShieldWarning, ShieldCheck, ListChecks, Images, CaretDown, CaretLeft, CaretRight, X, ArrowSquareOut, SpeakerHigh, ClosedCaptioning, Sparkle, Lightning } from '@phosphor-icons/react';
+import { useData } from '../lib/data.js';
+import TorBoxSheet from './TorBoxSheet.jsx';
 import { api, fmtBytes, parseRelease } from '../api.js';
 import { useApp } from '../App.jsx';
 import Lottie from './Lottie.jsx';
@@ -176,6 +178,8 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
   const [season, setSeason] = useState('all'), [mode, setMode] = useState('season'), [episode, setEpisode] = useState(1), [seasons, setSeasons] = useState(null), [more, setMore] = useState(false);
   const [d, setD] = useState({ key: '', items: [], error: null });
   const [sent, setSent] = useState({}), [shown, setShown] = useState({}), [res, setRes] = useState('All'), [aud, setAud] = useState('any'), [sort, setSort] = useState('best'), [disk, setDisk] = useState(null);
+  // TorBox: which releases it already has, and the one being opened
+  const { data: tb } = useData('/torbox', { maxAge: 60000 }), [cached, setCached] = useState(() => new Set()), [tbOpen, setTbOpen] = useState(null);
   const dub = show && anime && (aud === 'English' || aud === 'dual');
   const pick = show ? `smart:${season}:${season !== 'all' && season !== 'other' && mode === 'episode' ? episode : ''}:${dub ? 'dub' : ''}` : '';
   const key = `${stream}:${sub || ''}:${query}:${pick}`, loading = d.key !== key;
@@ -200,6 +204,14 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
     api('/disk').then((x) => live && setDisk(x)).catch(() => {});
     return () => { live = false; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!tb?.connected || loading) return undefined;
+    const hashes = d.items.map((x) => x.hash).filter(Boolean);
+    if (!hashes.length) return undefined;
+    let live = true;
+    api('/torbox/cached', { method: 'POST', body: { hashes } }).then((x) => live && setCached(new Set(x.cached))).catch(() => {});
+    return () => { live = false; };
+  }, [tb?.connected, d.items, loading]);
   const have = useMemo(() => RES.filter((r) => d.items.some((x) => x.tags.includes(r))), [d.items]);
   const extraLangs = useMemo(() => {
     const n = new Map();
@@ -264,6 +276,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
         <div className="rel-main">
           <h4>{tidy || r.name}</h4>
           <div className="rel-tags">
+            {cached.has(r.hash) && <span className="tbc" title="TorBox has this: instant play, full-speed save"><Lightning size={12} weight="fill" />Cached</span>}
             {picks.has(r.guid) && <span className="bestpick" title={r.why?.length ? `Why: ${r.why.join(', ')}` : 'The strongest choice here'}><Sparkle size={13} weight="fill" />Best pick{r.why?.length ? <em>{r.why.slice(0, 3).join(' · ')}</em> : null}</span>}
             {r.place?.group && <span className="grp">{r.place.group}</span>}
             {r.trust === 'low' && <span className="warn" title={r.reasons?.join('. ')}><ShieldWarning size={13} weight="fill" />Low trust: {r.reasons?.[0]}</span>}
@@ -280,6 +293,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
         <span className="rel-act">
           {r.info && <PicButton info={r.info} on={!!shown[r.guid]} toggle={() => setShown((o) => ({ ...o, [r.guid]: !o[r.guid] }))} />}
           {(r.place ? ['season', 'complete', 'batch'].includes(r.place.kind) : r.pack) && st !== 'done' && <button className="btn tile small rel-pick" onClick={() => gate((vpnOk) => pickEpisodes({ downloadUrl: r.downloadUrl, magnetUrl: r.magnetUrl, title: r.title, tmdbId, stream, vpnOk }))} title="See the episodes in this release and download only the ones you tick"><ListChecks size={17} />Pick episodes</button>}
+          {tb?.connected && <button className={`btn round tb-btn ${cached.has(r.hash) ? 'hot' : ''}`} onClick={() => setTbOpen(r)} aria-label={cached.has(r.hash) ? `Cached on TorBox: play or save ${r.title}` : `Send ${r.title} to TorBox`} title={cached.has(r.hash) ? 'Cached on TorBox: play now or save at full speed' : 'Not cached: TorBox fetches it first'}><Lightning size={19} weight={cached.has(r.hash) ? 'fill' : 'bold'} /></button>}
           <button className={`btn round ${st === 'done' ? 'done' : 'lit'}`} disabled={!!st} onClick={() => grab(r)} aria-label={st === 'done' ? 'Sent to qBittorrent' : `Download ${r.title}`}>
             {st === 'done' ? <Check size={20} weight="bold" /> : <DownloadSimple size={20} weight="bold" className={st === 'busy' ? 'bob' : ''} />}
           </button>
@@ -292,6 +306,7 @@ export default function Releases({ query, stream, tmdbId, mediaType, sub, vpnSho
     <>
       {!vpnShown && <VpnBanner compact />}
       {vpnSheet}
+      {tbOpen && <TorBoxSheet r={tbOpen} cached={cached.has(tbOpen.hash)} stream={stream} tmdbId={tmdbId} mediaType={mediaType} canSave={!!tb?.canSave} onClose={() => setTbOpen(null)} />}
       {picker}
       {show && season !== 'all' && season !== 'other' && mode === 'season' && <p className="soft ep-tip">For a whole season, <b>Get it for me</b> at the top is usually easier: Sonarr picks one good release for each episode and fixes the numbering for you.</p>}
     </>

@@ -248,3 +248,8 @@ const SHOW_RELEASES = [
 
 // Demo lyrics: made-up lines, timed
 export const lyrics = () => ({ source: 'Demo', lines: ['Headlights on the empty road', 'Counting signs I used to know', 'Radio hums a quiet tune', 'Somewhere past the silver moon', '', 'Drive on, drive on', 'Till the night is gone', 'Drive on, drive on', 'Morning comes along'].map((line, i) => ({ t: 2 + i * 3, line })) });
+
+// TorBox (demo)
+export const torbox = () => ({ connected: true, plan: 'Essential', canSave: true });
+export const torboxItem = () => ({ id: 1, name: 'Demo.Movie.2024.1080p.WEB-DL.mkv', size: 4.2e9, ready: true, progress: 1, state: 'cached', files: [{ id: 0, name: 'Demo.Movie.2024.1080p.WEB-DL.mkv', size: 4.2e9, video: true }, { id: 1, name: 'Demo.Movie.srt', size: 9e4, video: false }] });
+
