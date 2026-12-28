@@ -67,3 +67,12 @@ test('cancel stops it and clears the half file', async () => {
   assert.deepEqual(t.jobs(), []);
   assert.equal(fs.existsSync(s.file + '.part'), false);
 });
+
+test('a half file left by an older version is cleared at start, finished files stay', async () => {
+  const s = setup(async () => {}), folder = path.dirname(s.file), other = path.join(s.dir, 'torrents', 'torbox', 'Done');
+  fs.mkdirSync(folder, { recursive: true }); fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(s.file + '.part', 'half'); fs.writeFileSync(path.join(other, 'Kept.mkv'), 'whole');
+  await s.make().resume();
+  assert.equal(fs.existsSync(folder), false);
+  assert.equal(fs.existsSync(path.join(other, 'Kept.mkv')), true);
+});

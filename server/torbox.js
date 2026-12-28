@@ -333,6 +333,18 @@ export default function torbox({ dataDir, mediaDir, onSaved, log = console.log, 
       jobs.set(job.id, job);
       if (['saving', 'importing'].includes(job.state)) { job.got = 0; run(job); }
     }
+    await sweep();
+  }
+
+  // Half-files that no listed save owns (a save stopped by an older version's restart) are only wasted space
+  async function sweep() {
+    for (const d of await fsp.readdir(SAVE_ROOT, { withFileTypes: true }).catch(() => [])) {
+      if (!d.isDirectory() || [...jobs.values()].some((j) => j.folder === d.name)) continue;
+      const dir = path.join(SAVE_ROOT, d.name);
+      const parts = (await fsp.readdir(dir).catch(() => [])).filter((n) => n.endsWith('.part'));
+      for (const n of parts) await fsp.unlink(path.join(dir, n)).catch(() => {});
+      if (parts.length) await fsp.rmdir(dir).catch(() => {}); // only goes if nothing else is in it
+    }
   }
 
   return { status, account, setKey, forget, cached, tracks, langsFor, add, item, remove, link, save, jobs: listJobs, cancel, retry, resume, writable, key };
