@@ -1275,7 +1275,15 @@ app.get('/play/:token/:name', (req, res) => {
 });
 
 // ---- TorBox: cached releases play straight away, or save to the library at full speed with no seeding ----
-const tbx = torboxKit({ dataDir: env('DATA_DIR', '/data'), mediaDir: path.resolve(process.env.MEDIA_DIR || '/media') });
+// Once a TorBox save is on disk, Radarr, Sonarr or Lidarr sorts it into the library
+async function tbSaved(job, rel) {
+  const { stream, kind } = job.meta || {};
+  const ROUTE = { movies: ['radarr', 'DownloadedMoviesScan'], tv: ['sonarr', 'DownloadedEpisodesScan'], anime: kind === 'tv' ? ['sonarr', 'DownloadedEpisodesScan'] : ['radarr', 'DownloadedMoviesScan'], music: ['lidarr', 'DownloadedAlbumsScan'] }[stream];
+  if (ROUTE) await call(ROUTE[0], `/api/${ROUTE[0] === 'lidarr' ? 'v1' : 'v3'}/command`, { method: 'POST', body: { name: ROUTE[1], path: `/data/${rel.replace(/^\/+/, '')}`, importMode: 'Move' } });
+  forgetLists();
+  await notes.notify({ title: '⚡ Saved from TorBox', message: `${job.name || 'Download'} is in your library${ROUTE ? ' (being sorted now)' : ''}.`, tags: ['zap'], kind: 'download' }).catch(() => {});
+}
+const tbx = torboxKit({ dataDir: env('DATA_DIR', '/data'), mediaDir: path.resolve(process.env.MEDIA_DIR || '/media'), onSaved: tbSaved });
 const tbSign = (id, fileId) => { const body = Buffer.from(JSON.stringify({ i: id, f: fileId, exp: Date.now() + LINK_HOURS * 3600e3 })).toString('base64url'); return `${body}.${crypto.createHmac('sha256', cfg.secret).update('tb:' + body).digest('base64url')}`; };
 const tbRead = (t) => {
   const [body, sig] = String(t || '').split('.');
@@ -1326,6 +1334,8 @@ app.post('/api/torbox/add', wrap(async (req) => {
 }));
 app.get('/api/torbox/item/:id', wrap(async (req) => { await tbGuard(req); tbMine(req, req.params.id); return MOCK ? mock.torboxItem() : tbx.item(req.params.id); }));
 app.delete('/api/torbox/item/:id', wrap(async (req) => { if (!MOCK) await tbx.remove(req.params.id); return { ok: true }; }));
+// What is in the TorBox account (owner only: guests are not allowed on this path)
+app.get('/api/torbox/account', wrap(async () => (MOCK || !(await tbx.key()) ? [] : tbx.account())));
 // A link VLC (or the browser) can open. It points back at Radiant, which hands out the CDN link, so the key never leaves.
 app.post('/api/torbox/play', wrap(async (req) => {
   const { id, name } = req.body || {}, fileId = req.body?.fileId ?? req.body?.fileid;
@@ -1343,15 +1353,7 @@ app.post('/api/torbox/save', wrap(async (req) => {
   if (MOCK) return { id: String(id), name: title, total: 1, got: 1, state: 'done' };
   const anime = stream === 'anime', kind = stream === 'tv' || (anime && mediaType !== 'movie') ? 'tv' : 'movie';
   if ((stream === 'movies' || stream === 'tv' || anime) && tmdbId) await ensureTracked(kind, tmdbId, anime).catch(() => {});
-  const ROUTE = { movies: ['radarr', 'DownloadedMoviesScan'], tv: ['sonarr', 'DownloadedEpisodesScan'], anime: kind === 'tv' ? ['sonarr', 'DownloadedEpisodesScan'] : ['radarr', 'DownloadedMoviesScan'], music: ['lidarr', 'DownloadedAlbumsScan'] }[stream];
-  return tbx.save(id, fileIds, {
-    title,
-    done: async (rel) => {
-      if (ROUTE) await call(ROUTE[0], `/api/${ROUTE[0] === 'lidarr' ? 'v1' : 'v3'}/command`, { method: 'POST', body: { name: ROUTE[1], path: `/data/${rel.replace(/^\/+/, '')}`, importMode: 'Move' } });
-      forgetLists();
-      await notes.notify({ title: '⚡ Saved from TorBox', message: `${title || 'Download'} is in your library${ROUTE ? ' (being sorted now)' : ''}.`, tags: ['zap'], kind: 'download' }).catch(() => {});
-    },
-  });
+  return tbx.save(id, fileIds, { title, meta: { stream, kind } });
 }));
 // Audio and subtitle languages: for one file being played, or for the top of a list (filled in as they're read)
 app.get('/api/torbox/tracks/:id/:fileId', wrap(async (req) => (await tbGuard(req), tbMine(req, req.params.id), MOCK ? { file: 'Demo.Movie.mkv', audio: [{ lang: 'eng', ch: 6 }, { lang: 'hin', ch: 2 }], subs: [{ lang: 'eng' }, { lang: 'spa', forced: true }], read: true } : tbx.tracks(req.params.id, req.params.fileId))));
@@ -1400,6 +1402,8 @@ app.get('/api/download/fast', wrap(async (req) => {
   return { url: null };
 }));
 app.get('/api/torbox/jobs', wrap(async () => (MOCK ? [] : tbx.jobs())));
+app.delete('/api/torbox/jobs/:id', wrap(async (req) => { if (!MOCK) await tbx.cancel(req.params.id); return { ok: true }; }));
+app.post('/api/torbox/jobs/:id/retry', wrap(async (req) => (MOCK ? {} : tbx.retry(req.params.id))));
 
 // ---- Share library (Wizarr + guest logins) ----
 // ---- The public link for guests (Tailscale Funnel to the guest view), and which countries may open it ----
@@ -1508,6 +1512,7 @@ if (!MOCK) {
   };
   const upkeep = () => { for (const svc of ['radarr', 'sonarr']) noSpaceCheck(svc).catch(() => {}); shares.sweep().catch(() => {}); jelly.sweep().catch(() => {}); shares.jellyfinDownloaders().catch(() => new Set()).then((d) => jelly.enforce(d)).catch(() => {}); };
   setTimeout(upkeep, 20000); setInterval(upkeep, 10 * 60 * 1000);
+  tbx.resume().catch((e) => console.log('torbox resume:', e.message)); // finish saves a restart interrupted
   // The nightly indexer check runs once a day after 03:30
   let lastNight = null;
   setInterval(() => {

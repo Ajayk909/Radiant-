@@ -29,8 +29,11 @@ function More({ cur }) {
 
 // How far along everything is, as a ring around the Downloads icon.
 function Ring() {
+  const { guest } = useApp();
   const { data = [] } = useData('/downloads', { every: 6000 });
-  const on = data.filter((t) => t.progress < 1 && t.dlspeed > 0);
+  const { data: saves } = useData(guest ? null : '/torbox/jobs', { every: 6000 });
+  const on = data.filter((t) => t.progress < 1 && t.dlspeed > 0)
+    .concat((Array.isArray(saves) ? saves : []).filter((j) => j.state === 'saving' && j.total).map((j) => ({ size: j.total, progress: j.got / j.total })));
   if (!on.length) return null;
   const all = on.reduce((a, t) => a + t.size, 0), v = on.reduce((a, t) => a + t.size * t.progress, 0) / all;
   return <svg className="ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" /><circle cx="22" cy="22" r="20" pathLength="100" style={{ strokeDasharray: `${v * 100} 100` }} /></svg>;

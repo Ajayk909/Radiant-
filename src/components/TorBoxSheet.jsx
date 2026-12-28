@@ -39,6 +39,12 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
     return () => { live = false; clearTimeout(t); };
   }, [id]);
 
+  // Opened again while it's saving: show how far it is
+  useEffect(() => {
+    if (id == null || guest) return;
+    api('/torbox/jobs').then((all) => { const j = all.find((x) => x.id === String(id)); if (j && ['saving', 'importing'].includes(j.state)) setJob(j); }).catch(() => {});
+  }, [id, guest]);
+
   // Saving: follow the job
   useEffect(() => {
     if (!job || ['done', 'failed'].includes(job.state)) return undefined;
@@ -140,6 +146,7 @@ export default function TorBoxSheet({ r, cached, stream, tmdbId, mediaType, canS
               <div className="tb-job">
                 <b>{job.state === 'done' ? <><Check size={16} weight="bold" /> Saved to your library</> : job.state === 'failed' ? 'Saving stopped' : job.state === 'importing' ? 'Sorting into your library' : 'Saving to your PC'}</b>
                 {job.state === 'failed' ? <small className="warn">{job.error}</small> : job.state !== 'done' && <><div className="tb-bar"><i style={{ width: `${job.total ? Math.round((job.got / job.total) * 100) : 0}%` }} /></div><small className="soft">{fmtBytes(job.got)} of {fmtBytes(job.total)}</small></>}
+                {['saving', 'importing'].includes(job.state) && <small className="soft">It keeps going if you close this. <a href="#/downloads" onClick={onClose}>See it in Downloads</a></small>}
               </div>
             ) : (
               <>

@@ -12,7 +12,7 @@ const API = 'https://api.torbox.app/v1/api';
 const PLANS = { 0: 'Free', 1: 'Essential', 2: 'Pro', 3: 'Standard' };
 const VIDEO = /\.(mkv|mp4|m4v|avi|mov|webm|ts|wmv)$/i;
 
-export default function torbox({ dataDir, mediaDir, log = console.log }) {
+export default function torbox({ dataDir, mediaDir, onSaved, log = console.log, idleMs = 90e3 }) {
   const FILE = path.join(dataDir, 'torbox.json');
   let cfg = null;
   const load = async () => (cfg ??= await fsp.readFile(FILE, 'utf8').then(JSON.parse).catch(() => ({})));
@@ -107,6 +107,12 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
       files: files.sort((a, b) => Number(b.video) - Number(a.video) || b.size - a.size),
     };
   }
+  // Everything sitting in the TorBox account, newest first
+  async function account() {
+    const list = await tb('/torrents/mylist', { query: { bypass_cache: 'true', limit: 1000 } });
+    return (Array.isArray(list) ? list : []).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .map((t) => ({ id: t.id, name: t.name, size: t.size, ready: !!(t.download_finished || t.download_present), progress: Number(t.progress) || 0 }));
+  }
   async function remove(id) {
     await tb('/torrents/controltorrent', { method: 'POST', json: { torrent_id: Number(id), operation: 'delete' } }).catch((e) => log('torbox delete:', e.message));
   }
@@ -190,42 +196,144 @@ export default function torbox({ dataDir, mediaDir, log = console.log }) {
 
   // ---- Saving into the library (no seeding): files land in torrents/torbox, then Radarr/Sonarr/Lidarr import them ----
   const SAVE_ROOT = path.join(mediaDir, 'torrents', 'torbox');
-  const jobs = new Map();
+  // Saves run here in the server, so closing the box (or the browser) changes nothing. The list is kept on disk:
+  // after a restart or an update, each one carries on from where it stopped.
+  const jobs = new Map(), active = new Map(); // id -> AbortController
+  const SAVES = path.join(dataDir, 'torbox-saves.json');
   const safe = (s) => String(s || 'download').replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'download';
+  const fileName = (f) => safe(path.basename(f.name));
+  const sizeOf = (p) => fsp.stat(p).then((x) => x.size, () => null);
+  let writing = Promise.resolve();
+  const persist = () => (writing = writing.then(async () => {
+    await fsp.mkdir(dataDir, { recursive: true });
+    await fsp.writeFile(SAVES + '.tmp', JSON.stringify([...jobs.values()])); await fsp.rename(SAVES + '.tmp', SAVES);
+  }).catch((e) => log('torbox saves:', e.message)));
+
   async function writable() {
     try { await fsp.mkdir(SAVE_ROOT, { recursive: true }); const t = path.join(SAVE_ROOT, '.radiant-write-test'); await fsp.writeFile(t, ''); await fsp.unlink(t); return true; } catch { return false; }
   }
-  // done(folderRel) runs after the files are on disk; relative to the media root (e.g. torrents/torbox/Name)
-  async function save(id, fileIds, { title, done } = {}) {
+
+  // One file, continuing a half-finished one. Gives up on a link that has gone quiet, so it can be asked again.
+  async function fetchFile(job, f, base, stop) {
+    const dest = path.join(SAVE_ROOT, job.folder, fileName(f)), part = dest + '.part';
+    if ((await sizeOf(dest)) === f.size) { job.got = base + f.size; return; }
+    let have = (await sizeOf(part)) || 0;
+    if (!f.size || have < f.size) {
+      const quiet = new AbortController(), signal = AbortSignal.any([stop, quiet.signal]);
+      let timer = setTimeout(() => quiet.abort(), idleMs);
+      try {
+        const r = await fetch(await link(job.id, f.id), { headers: have ? { Range: `bytes=${have}-` } : {}, signal });
+        if (!r.ok || !r.body) throw new Error(`TorBox link failed (${r.status}).`);
+        if (have && r.status !== 206) have = 0; // it sent the whole file again
+        job.got = base + have;
+        const src = Readable.fromWeb(r.body);
+        src.on('data', (c) => { job.got += c.length; clearTimeout(timer); timer = setTimeout(() => quiet.abort(), idleMs); });
+        await pipeline(src, fs.createWriteStream(part, { flags: have ? 'a' : 'w' }), { signal });
+      } catch (e) { throw quiet.signal.aborted ? new Error('TorBox stopped sending.') : e; } finally { clearTimeout(timer); }
+    }
+    const size = await sizeOf(part);
+    if (f.size && size !== f.size) { if (size > f.size) await fsp.unlink(part); throw new Error('The file arrived incomplete.'); }
+    await fsp.rename(part, dest);
+    job.got = base + (f.size || size || 0);
+  }
+
+  function run(job) {
+    const ctl = new AbortController();
+    active.set(job.id, ctl);
+    job.state = 'saving'; job.error = null;
+    persist();
+    const work = (async () => {
+      try {
+        await fsp.mkdir(path.join(SAVE_ROOT, job.folder), { recursive: true });
+        let base = 0;
+        for (const f of job.files) {
+          for (let tries = 1; ; tries++) {
+            try { await fetchFile(job, f, base, ctl.signal); break; } catch (e) {
+              if (ctl.signal.aborted || tries >= 4 || e.code === 'ENOSPC') throw e;
+              log('torbox save, trying again:', e.message);
+              await new Promise((r) => setTimeout(r, Math.min(15000, idleMs) * tries));
+            }
+          }
+          base += f.size || 0;
+        }
+        job.state = 'importing'; persist();
+        await onSaved?.(job, path.relative(mediaDir, path.join(SAVE_ROOT, job.folder)).split(path.sep).join('/'));
+        job.state = 'done'; job.finished = Date.now();
+        remove(job.id); // the files are home; free the TorBox slot
+      } catch (e) {
+        if (ctl.signal.aborted) return;
+        job.state = 'failed'; job.error = e.code === 'ENOSPC' ? 'Your PC ran out of disk space.' : e.message;
+        log('torbox save:', e.message);
+      } finally { if (active.get(job.id) === ctl) active.delete(job.id); }
+      persist();
+    })();
+    ctl.done = work;
+    return work;
+  }
+
+  async function save(id, fileIds, { title, meta } = {}) {
+    const old = jobs.get(`${id}`);
+    if (old && ['saving', 'importing'].includes(old.state)) return view(old); // already on its way
     if (!(await writable())) throw Object.assign(new Error('Radiant cannot write to D:\\data\\torrents\\torbox yet. Run the one-time rebuild from the setup notes, then try again.'), { status: 409 });
     const it = await item(id);
     if (!it.ready) throw Object.assign(new Error('TorBox is still fetching this one. Try again when it says ready.'), { status: 409 });
     const pick = it.files.filter((f) => (fileIds?.length ? fileIds.map(String).includes(String(f.id)) : f.video));
     if (!pick.length) throw Object.assign(new Error('No files to save.'), { status: 400 });
-    const folder = safe(title || it.name), dir = path.join(SAVE_ROOT, folder);
-    const job = { id: `${id}`, name: title || it.name, total: pick.reduce((a, f) => a + (f.size || 0), 0), got: 0, state: 'saving', error: null, started: Date.now() };
+    const total = pick.reduce((a, f) => a + (f.size || 0), 0), dir = path.join(SAVE_ROOT, safe(title || it.name));
+    const disk = await fsp.statfs(SAVE_ROOT).catch(() => null);
+    if (disk && disk.bavail * disk.bsize < total) throw Object.assign(new Error(`Not enough room on your PC: this needs ${(total / 1e9).toFixed(1)} GB and ${((disk.bavail * disk.bsize) / 1e9).toFixed(1)} GB is free.`), { status: 409 });
+    const job = { id: `${id}`, name: title || it.name, folder: safe(title || it.name), files: pick.map((f) => ({ id: f.id, name: f.name, size: f.size })), meta: meta || {}, total, got: 0, state: 'saving', error: null, started: Date.now() };
     jobs.set(job.id, job);
-    (async () => {
-      try {
-        await fsp.mkdir(dir, { recursive: true });
-        for (const f of pick) {
-          const r = await fetch(await link(id, f.id));
-          if (!r.ok || !r.body) throw new Error(`TorBox link failed (${r.status}).`);
-          const dest = path.join(dir, safe(path.basename(f.name)));
-          const src = Readable.fromWeb(r.body);
-          src.on('data', (c) => { job.got += c.length; });
-          await pipeline(src, fs.createWriteStream(dest + '.part'));
-          await fsp.rename(dest + '.part', dest);
-        }
-        job.state = 'importing';
-        await done?.(path.relative(mediaDir, dir).split(path.sep).join('/'));
-        job.state = 'done';
-        remove(id); // the files are home; free the TorBox slot
-      } catch (e) { job.state = 'failed'; job.error = e.message; log('torbox save:', e.message); }
-    })();
-    return job;
+    for (const x of job.files) await fsp.unlink(path.join(dir, fileName(x) + '.part')).catch(() => {});
+    run(job);
+    return view(job);
   }
-  const listJobs = () => [...jobs.values()].sort((a, b) => b.started - a.started).slice(0, 20);
 
-  return { status, setKey, forget, cached, tracks, langsFor, add, item, remove, link, save, jobs: listJobs, writable, key };
+  // What the pages see, with the speed over the last few seconds
+  const marks = new Map();
+  function view(job) {
+    const now = Date.now(), m = marks.get(job.id);
+    let speed = m?.speed || 0;
+    if (!m || now - m.at >= 2000) { speed = m ? Math.max(0, ((job.got - m.got) * 1000) / (now - m.at)) : 0; marks.set(job.id, { at: now, got: job.got, speed }); }
+    const { id, name, total, got, state, error, started } = job;
+    return { id, name, total, got, state, error, started, speed: state === 'saving' ? speed : 0 };
+  }
+  const listJobs = () => [...jobs.values()].sort((a, b) => b.started - a.started).slice(0, 20).map(view);
+
+  // Stop one and clear its half-file away, or (when it has finished) just take it off the list
+  async function cancel(id) {
+    const job = jobs.get(`${id}`);
+    if (!job) return;
+    if (job.state === 'importing') throw Object.assign(new Error('It is being sorted into your library. Give it a moment.'), { status: 409 });
+    const ctl = active.get(job.id);
+    ctl?.abort();
+    await ctl?.done;
+    if (job.state !== 'done') {
+      const dir = path.join(SAVE_ROOT, job.folder);
+      for (const f of job.files) {
+        await fsp.unlink(path.join(dir, fileName(f) + '.part')).catch(() => {});
+        // whole files stay if only the sorting failed
+        if (job.state === 'saving') await fsp.unlink(path.join(dir, fileName(f))).catch(() => {});
+      }
+      await fsp.rmdir(dir).catch(() => {});
+    }
+    jobs.delete(job.id); marks.delete(job.id);
+    await persist();
+  }
+  function retry(id) {
+    const job = jobs.get(`${id}`);
+    if (!job || job.state !== 'failed') throw Object.assign(new Error('Nothing to try again.'), { status: 404 });
+    run(job);
+    return view(job);
+  }
+  async function resume() {
+    const list = await fsp.readFile(SAVES, 'utf8').then(JSON.parse).catch(() => []);
+    for (const job of list) {
+      if (jobs.has(job.id)) continue;
+      jobs.set(job.id, job);
+      if (['saving', 'importing'].includes(job.state)) { job.got = 0; run(job); }
+    }
+  }
+
+  return { status, account, setKey, forget, cached, tracks, langsFor, add, item, remove, link, save, jobs: listJobs, cancel, retry, resume, writable, key };
 }

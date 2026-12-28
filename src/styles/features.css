@@ -261,3 +261,7 @@ a.helper.up:hover { transform: translateY(-3px); background: var(--tile-2); }
 .tv-steps li > .btn { display: inline-flex; }
 .tv-steps li > .tv-server { display: grid; gap: 6px; width: 100%; max-width: 420px; }
 .tv-server input { padding: 11px 14px; border-radius: 12px; border: 0; color: var(--ink); background: var(--tile); box-shadow: var(--edge); font: inherit; }
+.tb-acc { margin-top: 10px; }
+.events.tb-acc li { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+.tb-acc li > :not(button) { grid-column: 1; }
+.tb-acc li button { grid-column: 2; grid-row: 1 / span 3; }
